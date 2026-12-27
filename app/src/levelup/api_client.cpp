@@ -69,7 +69,9 @@ std::string truncateMsg(std::string_view s, size_t n = 200) {
 }
 
 #ifndef LEVELUP_NO_CURL
+#ifndef LEVELUP_NATIVE
 std::atomic<bool> g_preferInsecureTls{false};
+#endif
 
 struct CurlBuffer {
     std::vector<uint8_t> data;
@@ -394,6 +396,7 @@ bool parseUserInfoEnvelope(const nlohmann::json& data, UserInfo& out, std::strin
     out.mobile = ui.value("mobile", "");
     out.headImg = ui.value("headImg", "");
 
+    out.hasPowerInfo = anyJsonToInt(pi, "hpPower", -1) >= 0 && anyJsonToInt(pi, "mpPower", -1) >= 0;
     out.vipExpireTime = pi.value("vipExpireTime", "");
     out.idleTime = pi.value("idleTime", false);
     out.hpTotalPower = anyJsonToInt(pi, "hpTotalPower", 0);
@@ -518,7 +521,9 @@ GameListItem parseGameItem(const nlohmann::json& j, bool detailSchema) {
     item.gameName = j.value("gameName", "");
     item.gameFullName = j.value("gameFullName", "");
     item.coverUrl = j.value("coverUrl", "");
-    item.titleUrl = j.value("titleUrl", "");
+    if (j.contains("titleUrl") && j["titleUrl"].is_string()) {
+        item.titleUrl = j["titleUrl"].get<std::string>();
+    }
     item.description = j.value("description", "");
     item.collected = j.value("collected", false);
 
@@ -567,6 +572,18 @@ bool parseGameDetailEnvelope(const nlohmann::json& data, GameDetailInfo& out, st
     out = GameDetailInfo{};
     const auto& gi = data["gameInfo"];
     out.game = parseGameItem(gi, true);
+    // A video's thumbUrl is usually the portrait box art, not a gameplay still.
+    if (gi.contains("resources") && gi["resources"].is_array()) {
+        for (const auto& resource : gi["resources"]) {
+            if (!resource.is_object() || !resource.contains("type") || resource["type"] != "img" ||
+                !resource.contains("url") || !resource["url"].is_string()) continue;
+            const auto& url = resource["url"].get_ref<const std::string&>();
+            if (url.rfind("https://", 0) == 0) {
+                out.previewImageUrl = url;
+                break;
+            }
+        }
+    }
     out.collected = data.value("collected", out.game.collected);
     out.game.collected = out.collected;
     out.playedDuration = anyJsonToInt64(data, "playedDuration", 0);
@@ -667,7 +684,11 @@ bool Client::call(std::string_view path,
     CURLcode curlCode = CURLE_OK;
     std::string transportErr;
 
+#ifdef LEVELUP_NATIVE
+    constexpr bool startInsecure = false;
+#else
     const bool startInsecure = g_preferInsecureTls.load(std::memory_order_relaxed);
+#endif
     bool ok = performCurlRequest(url, &payload, "okhttp/4.12.0", startInsecure,
                                  opts.timeoutSec, opts.connectTimeoutSec, 8 * 1024 * 1024,
                                  opts.cancel, opts.critical,
@@ -676,6 +697,7 @@ bool Client::call(std::string_view path,
         return curlCode == CURLE_ABORTED_BY_CALLBACK ||
                (opts.cancel && opts.cancel->load(std::memory_order_relaxed));
     };
+#ifndef LEVELUP_NATIVE
     if (!ok && !wasCancelled() && !startInsecure &&
         (curlCode == CURLE_PEER_FAILED_VERIFICATION ||
          curlCode == CURLE_SSL_CACERT_BADFILE ||
@@ -687,6 +709,7 @@ bool Client::call(std::string_view path,
                                 opts.cancel, opts.critical,
                                 httpCode, rawBytes, curlCode, &transportErr);
     }
+#endif
 
     if (!ok) {
         if (outTransportError) {
@@ -969,10 +992,15 @@ bool Client::downloadBinary(std::string_view url,
     std::string transportErr;
     const std::string urlStr(url);
 
+#ifdef LEVELUP_NATIVE
+    constexpr bool startInsecure = false;
+#else
     const bool startInsecure = g_preferInsecureTls.load(std::memory_order_relaxed);
+#endif
     bool ok = performCurlRequest(urlStr, nullptr, "okhttp/4.12.0", startInsecure,
                                  15L, 8L, maxBytes, cancel, false,
                                  httpCode, outBytes, curlCode, &transportErr);
+#ifndef LEVELUP_NATIVE
     const bool cancelledNow =
         (curlCode == CURLE_ABORTED_BY_CALLBACK) ||
         (cancel && cancel->load(std::memory_order_relaxed));
@@ -985,6 +1013,7 @@ bool Client::downloadBinary(std::string_view url,
                                 15L, 8L, maxBytes, cancel, false,
                                 httpCode, outBytes, curlCode, &transportErr);
     }
+#endif
     if (!ok) {
         if (errOut) *errOut = transportErr;
         return false;

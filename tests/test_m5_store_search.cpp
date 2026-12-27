@@ -92,7 +92,11 @@ int main() {
         assert(normalizeVideoProfile(AppConfig::kQuality1080High) == AppConfig::kQuality1080High);
         assert(normalizeVideoProfile(AppConfig::kQuality1080Native) == AppConfig::kQuality1080Native);
         assert(normalizeVideoProfile(-1) == AppConfig::kQualityDefault);
+        assert(videoProfileMaxFps(AppConfig::kQuality1080High) == 60);
         assert(normalizeVideoProfile(4) == AppConfig::kQualityDefault);
+        assert((resolveTargetResolution(false, 4) == std::pair<int, int>{1920, 1080}));
+        assert(videoProfileMaxFps(4) == 60);
+        assert(videoProfileBillingTier(4) == 0);
 
         assert((resolveTargetResolution(true, AppConfig::kQuality720High) ==
                 std::pair<int, int>{1920, 1080}));
@@ -205,6 +209,28 @@ int main() {
         ofs.close();
         const auto lib = store.loadLibrary();
         assert(lib.games.size() == 238);
+    }
+
+    // Portrait-only caches remain readable. Online updates retain both image URLs.
+    {
+        assert(store.loadLibrary().games.front().titleUrl.empty());
+        api::ListGamesResult list;
+        auto data = nlohmann::json::parse(R"({"list":[
+          {"gameId":"one","coverUrl":"https://example.org/box","titleUrl":"https://example.org/wide"},
+          {"gameId":"two","titleUrl":null}]})");
+        assert(api::parseGameListEnvelope(data, list));
+        assert(store.saveLibrary(Store::mergeOnlineGames({}, list.list)));
+        const auto lib = store.loadLibrary();
+        assert(lib.games.size() == 2 && lib.games[0].coverUrl == "https://example.org/box");
+        assert(lib.games[0].titleUrl == "https://example.org/wide" && lib.games[1].titleUrl.empty());
+        api::GameDetailInfo detail;
+        auto media = nlohmann::json::parse(R"({"gameInfo":{"id":"one","resources":[
+          {"type":"video","url":"https://example.org/clip.mp4"},null,{"type":"img","url":null},
+          {"type":"img","url":"file:///ignore"},{"type":"img","url":"https://example.org/scene"}]}})");
+        assert(api::parseGameDetailEnvelope(media, detail));
+        assert(detail.previewImageUrl == "https://example.org/scene");
+        media["gameInfo"]["resources"] = nullptr;
+        assert(api::parseGameDetailEnvelope(media, detail) && detail.previewImageUrl.empty());
     }
 
     // 6. Gyro target & invertX normalization & persistence (RightStick=0, Mouse=1, LeftStick=2, Flight=3)

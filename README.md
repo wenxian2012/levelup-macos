@@ -1,3 +1,25 @@
+# LevelUp for macOS
+
+**Apple Silicon · macOS 26 或更高版本**　[下载 DMG 和校验文件](https://github.com/wenxian2012/levelup-macos/releases/latest) · [安装、按键与构建说明](docs/macos-arm64.md)
+
+这是基于 [John-L-CN/levelup-switch](https://github.com/John-L-CN/levelup-switch) v0.4.25 的社区移植版。使用 SwiftUI 和 AppKit 构建原生界面，通过 VideoToolbox 与 Metal 显示云游戏画面。感谢上游作者牛巨眼和 Moonlight-Switch 项目的贡献者。
+
+- 首页并排展示横版游戏卡片。选择游戏即可预览背景，再次确认查看详情。
+- 默认使用桌面模式。连接手柄后可按 ⌘G 切换主机模式。游戏在独立窗口中运行，支持手柄震动和强度调节。
+- 支持 720p 和 1080p。一次只能运行一款游戏，切到后台仍可能计时，请在游戏窗口确认结束。
+
+## 安装 Native 7
+
+1. 从本仓库的 Releases 下载同名的 `.dmg` 和 `.dmg.sha256` 文件。在下载目录运行 `shasum -a 256 -c LevelUp-0.4.25-macOS-arm64-native7.dmg.sha256`。
+2. 确认结果为 `OK`，退出旧版，打开镜像并将 LevelUp 拖入“应用程序”。
+3. 本版采用临时签名，未经过 Apple 公证，macOS 可能阻止首次打开。请先核实下载来源及校验值，参阅 [Apple 的应用安全说明](https://support.apple.com/zh-cn/102445)。
+
+首次使用需联网同步游戏库。游玩需要自己的 LevelUp 账号和可用时长。项目依照 [GPL-3.0](LICENSE) 发布，游戏及云服务由各自的权利人提供。
+
+---
+
+以下为上游 Nintendo Switch 版本的原始说明。其安装方式和更新通道仅适用于 Switch。
+
 # LevelUp-NX
 
 Nintendo Switch 1（Horizon OS / Atmosphere + libnx）上的 **LevelUp 云游戏原生客户端**，产物是单个 `.nro` 文件：扫码登录 → 云端游戏大厅 → 一键起流，视频走 Tegra X1 的 NVDEC 硬解 + deko3d 上屏，手柄/震动/触屏直通云端。

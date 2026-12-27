@@ -32,6 +32,11 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include <borealis.hpp>
 #include <string>
 
+#ifdef LEVELUP_MACOS
+#include "font_fallbacks.hpp"
+#include <borealis/core/assets.hpp>
+#endif
+
 #ifndef LEVELUP_ENABLE_WEBRTC
 #include "add_host_tab.hpp"
 #include "host_tab.hpp"
@@ -48,7 +53,9 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 
 #ifdef LEVELUP_ENABLE_WEBRTC
 #include <curl/curl.h>
+#ifdef __SWITCH__
 #include "forwarder_maker.hpp"
+#endif
 #include "levelup/audren_hub.hpp"
 #include "levelup/exit_guard.hpp"
 #include "levelup/rtc_session.hpp"
@@ -260,7 +267,14 @@ int main(int argc, char* argv[]) {
 
 #ifdef LEVELUP_ENABLE_WEBRTC
     levelup::ui::installLevelUpBorealisThemes();
+#ifdef LEVELUP_MACOS
+    brls::Application::createWindow("LevelUp");
+    levelup::ui::installMacFontFallbacks(brls::Application::getNVGContext(),
+                                        brls::Application::getFont(brls::FONT_REGULAR),
+                                        BRLS_RESOURCES);
+#else
     brls::Application::createWindow("LevelUp-NX");
+#endif
     levelup::ui::syncSystemDarkTheme();
     brls::Logger::info("[BOOT] 5. createWindow ok");
 
@@ -271,6 +285,13 @@ int main(int argc, char* argv[]) {
     levelup::input::startIdleVibrationGuard();
     // 预加载 Switch 官方 UI 音效（qlaunch.bfsar）与微震动反馈，共享同一 SwitchAudrenHub。
     levelup::feedback::init();
+#ifdef LEVELUP_MACOS
+    // The desktop Borealis backend uses NullAudioPlayer for navigation.
+    brls::Application::getGlobalFocusChangeEvent()->subscribe([](brls::View* view) {
+        if (view)
+            levelup::feedback::playSound(levelup::feedback::kSoundFocusChange);
+    });
+#endif
 #else
     brls::Application::createWindow("title"_i18n);
 #endif

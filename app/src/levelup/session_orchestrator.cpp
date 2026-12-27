@@ -18,6 +18,15 @@
 #include <string>
 #include <vector>
 
+#ifdef LEVELUP_MACOS
+#include <filesystem>
+#include <fstream>
+#ifdef LEVELUP_NATIVE
+#include "Bridge/SessionJournal.hpp"
+#include "levelup/store.hpp"
+#endif
+#endif
+
 namespace levelup {
 
 namespace {
@@ -25,15 +34,23 @@ namespace {
 // 云端残留实例的落地标记：进入游戏拿到 startGame 后立刻写盘，释放成功后清除。
 // 进程被强杀/崩溃后下一次启动仍能凭它把上一次的实例收掉（startGame 否则会报 1001
 // 「其他游戏运行中」）。
+#ifndef LEVELUP_NATIVE
 constexpr const char* kPendingReleasePath = "sdmc:/switch/levelup-nx/pending-release.txt";
 
 // 多区域测速缓存（官方 lp-sdk 的 rtt cache 同构：最多 10 条，key = ip-area_type-idc）。
 // 官方时序是「流起来之后后台测其它区域 → 落盘 → 下一次 apply 时作为 dialtest_history_data 上报」。
-constexpr const char* kDialCachePath = "sdmc:/switch/levelup-nx/dial_rtt.json";
+constexpr const char* dialCachePath() { return "sdmc:/switch/levelup-nx/dial_rtt.json"; }
+#else
+const std::string& dialCachePath() {
+    static const std::string path = Store().rootDir() + "/dial_rtt.json";
+    return path;
+}
+#endif
 constexpr int kDialAttemptsPerPoint = ytcx::kDialAttemptsDefault;  // 3 次采样（p95≈最大值）
 constexpr int kDialStartDelayMs = 10000;   // 首帧之后再等 10s，避免和首帧抢 Wi-Fi 队列
 constexpr int kDialWarmupWaitFirstFrameMs = 60000;  // 最多等首帧 60s，超时也照测
 
+#ifndef LEVELUP_NATIVE
 struct PendingRelease {
     std::string gameId;
     int64_t pkgName = 0;
@@ -83,6 +100,7 @@ void writePendingRelease(const std::string& gameId, int64_t pkgName) {
 void clearPendingRelease() {
     std::remove(kPendingReleasePath);
 }
+#endif
 
 } // namespace
 
@@ -169,6 +187,10 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
     {
         std::lock_guard lock(m_stateMu);
         m_errorText.clear();
+#ifdef LEVELUP_NATIVE
+        m_phase = SessionPhase::WaitingNetwork;
+        m_stageText = "正在连接…";
+#endif
     }
     {
         std::lock_guard lock(m_compMu);
@@ -203,6 +225,10 @@ void SessionOrchestrator::stop() {
     }
     m_stopCv.notify_all();
 
+#ifdef LEVELUP_NATIVE
+    // Only the lifecycle thread creates subordinate threads. Join it before reading their handles.
+    if (m_workerThread.joinable()) m_workerThread.join();
+#endif
     // Immediately cut rumble motors and game inputs before waiting on network teardown
     m_rumble.stop();
     m_input.stop();
@@ -347,10 +373,14 @@ void SessionOrchestrator::stop() {
         }
     }
     if (released && api && !gid.empty()) {
+#ifdef LEVELUP_NATIVE
+        SessionJournal(Store().rootDir(), api->credentials().userId).clear(gid);
+#else
         const PendingRelease pending = readPendingRelease();
         if (!pending.valid() || pending.gameId == gid) {
             clearPendingRelease();
         }
+#endif
     }
 
     // 官方在退出时还会显式释放 union flow（/v3/union/release）。这里尽力而为：
@@ -476,6 +506,13 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         }
     }
 
+#ifdef LEVELUP_NATIVE
+    const SessionJournal journal(Store().rootDir(), cfg.cred.userId);
+    if (journal.exists()) {
+        setPhase(SessionPhase::Failed, "上次游戏尚未确认结束", "请先处理上次会话");
+        return;
+    }
+#else
     // 1. Pre-cleanup stale cloud session
     setPhase(SessionPhase::StoppingPrevious, "清理上次残留云端实例...");
     {
@@ -526,6 +563,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         return;
     }
 
+#endif
     // 2. 先写入账号档位，startGame 返回的 resolution 才是本局实际生效的档位。
     setPhase(SessionPhase::StartingGame, "同步画质配置...");
     std::string err;
@@ -565,6 +603,17 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     api::GameStartInfo startInfo;
     {
         bool transportErr = false;
+#ifdef LEVELUP_NATIVE
+        if (aborted()) return;
+        if (!journal.reserve(cfg.gameId)) {
+            setPhase(SessionPhase::Failed, "未能保留游戏会话", "请检查磁盘或上次会话");
+            return;
+        }
+        // Let the bounded request finish on explicit cancellation so that a successful
+        // allocation is still recorded and stop() can release it after joining us.
+        bool started = localApi->startGame(cfg.gameId, startInfo, &err, nullptr, &transportErr);
+        if (!started && !transportErr && err.starts_with("API error ")) journal.clear(cfg.gameId);
+#else
         bool started = localApi->startGame(
             cfg.gameId, startInfo, &err, &m_stopRequested, &transportErr);
         if (!started && !aborted() &&
@@ -601,6 +650,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         if (aborted()) {
             return;
         }
+#endif
         if (!started) {
             setPhase(SessionPhase::Failed, "申请实例失败", err);
             return;
@@ -612,7 +662,11 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         std::lock_guard lock(m_tidMu);
         m_tid = startInfo.tid;
     }
+#ifdef LEVELUP_NATIVE
+    if (aborted()) return;
+#else
     writePendingRelease(cfg.gameId, startInfo.pkgName);
+#endif
     // startGame's `resolution` is an informational server-side marker, not the
     // user's billing choice: 720p 准原生 (1x) can report 1 as well. The account
     // config was already synced through setUserConfig above, so never abort the
@@ -638,7 +692,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     //    仅把清洗后的多区域测速历史（dialtest_history_data）上报给服务端调度器决定，
     //    try_area_type 仅回显本次服务端曾经返回过的非零 area_type。
     setPhase(SessionPhase::ApplyingUnion, "申请调度网关 (/v3/union/apply)...");
-    const auto rawDialCache = ytcx::loadDialCache(kDialCachePath);
+    const auto rawDialCache = ytcx::loadDialCache(dialCachePath());
     const auto dialHistory = ytcx::prepareDialHistoryForApply(rawDialCache, unixMillisNow() / 1000);
     int reqAreaType = 0;
     int reqTryAreaType = 0;
@@ -1099,7 +1153,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                                             }),
                              points.end());
             }
-            auto existingCache = ytcx::loadDialCache(kDialCachePath);
+            auto existingCache = ytcx::loadDialCache(dialCachePath());
             if (ytcx::shouldSkipDialProbe(existingCache, points, clientIp, unixMillisNow() / 1000)) {
                 logInfo("[Dial] probe skipped (cooldown active for " + clientIp +
                         ", all " + std::to_string(points.size()) + " points failed recently)");
@@ -1111,10 +1165,10 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                 return;
             }
             auto cache = ytcx::mergeDialCache(std::move(existingCache), probed);
-            if (ytcx::saveDialCache(kDialCachePath, cache)) {
+            if (ytcx::saveDialCache(dialCachePath(), cache)) {
                 logInfo("[Dial] cache saved entries=" + std::to_string(cache.size()));
             } else {
-                logWarn(std::string("[Dial] cache save failed: ") + kDialCachePath);
+                logWarn(std::string("[Dial] cache save failed: ") + dialCachePath());
             }
             int bestIdx = -1;
             for (size_t i = 0; i < probed.size(); ++i) {
@@ -1289,8 +1343,56 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
 
     // Monitor connection health until stop() requested or connection dies
     int monitorTicks = 0;
+#ifdef LEVELUP_MACOS
+    std::ofstream performanceLog;
+    if (const char* homeDir = std::getenv("HOME")) {
+        const auto logDirectory = std::filesystem::path(homeDir) / "Library/Logs/LevelUp";
+        std::error_code error;
+        std::filesystem::create_directories(logDirectory, error);
+        if (!error)
+            performanceLog.open(logDirectory / "stream-performance.log", std::ios::trunc);
+    }
+    auto lastMeasure = std::chrono::steady_clock::now();
+    uint64_t lastDecodeCount = 0;
+    uint64_t lastBytes = 0;
+#endif
     while (!aborted()) {
         monitorTicks++;
+#ifdef LEVELUP_MACOS
+        if (performanceLog && monitorTicks % 8 == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            const double seconds = std::chrono::duration<double>(now - lastMeasure).count();
+            const auto snapshot = stats();
+            const auto& video = snapshot.video;
+            const auto& rtc = snapshot.rtc;
+            const auto rumble = m_rumble.macStats();
+            const auto receivedBytes = rtc.rtpBytesRecv >= lastBytes ? rtc.rtpBytesRecv - lastBytes : 0;
+            performanceLog << "fps=" << (video.decodedFrames - lastDecodeCount) / seconds
+                           << " requested=" << cfg.width << "x" << cfg.height << "@" << cfg.maxFps
+                           << " actual=" << (snapshot.firstFrameDecoded ? video.width : 0)
+                           << "x" << (snapshot.firstFrameDecoded ? video.height : 0)
+                           << " Mbps=" << receivedBytes * 8.0 / (1000000.0 * seconds)
+                           << " rtt_ms=" << rtc.rttMs
+                           << " rtp_lost=" << rtc.rtpPacketsLost
+                           << " rtp_gaps=" << video.rtpGaps
+                           << " decode_errors=" << video.decodeErrors
+                           << " queue_drops=" << video.queueFullDrops
+                           << " decode_queue_us=" << video.decodeQueueWaitUs
+                           << " audio_decoded=" << snapshot.audioDecoded
+                           << " audio_queue_ms=" << m_audio.latencyMs()
+                           << " audio_underruns=" << m_audio.underruns()
+                           << " audio_concealed=" << m_audio.concealedPackets()
+                           << " audio_trimmed=" << m_audio.trimmedPackets()
+                           << " rumble_cap=" << rumble.capability
+                           << " rumble_requests=" << rumble.requests
+                           << " rumble_accepted=" << rumble.accepted
+                           << " rumble_errors=" << rumble.errors
+                           << std::endl;
+            lastMeasure = now;
+            lastDecodeCount = video.decodedFrames;
+            lastBytes = rtc.rtpBytesRecv;
+        }
+#endif
         if ((monitorTicks % 60) == 0 && m_firstFrame.load()) {
             const auto vst = m_video.stats();
             const auto ip = m_input.perfStats();
@@ -1481,6 +1583,28 @@ bool SessionOrchestrator::sendKeyboardKey(uint16_t vk, bool down, uint8_t mod) {
     }
     return m_rtc->sendControlPacket(pkt);
 }
+
+#ifdef LEVELUP_MACOS
+bool SessionOrchestrator::sendMacGamepad(const input::GamepadState& state) {
+    std::lock_guard lock(m_compMu);
+    if (!m_rtc)
+        return false;
+    uint8_t packet[input::kGamepadPacketBytes];
+    input::fillGamepadPacket(packet, m_input.nextSeq(), unixMillisNow(), m_input.vpadId(), state);
+    return m_rtc->sendControlPacket(packet, sizeof(packet));
+}
+
+bool SessionOrchestrator::sendMacMouse(uint16_t x, uint16_t y, uint8_t button, bool down) {
+    std::lock_guard lock(m_compMu);
+    if (!m_rtc)
+        return false;
+    const auto ts = static_cast<uint64_t>(unixMillisNow());
+    const auto seq = m_input.nextSeq();
+    const auto pkt = button ? input::buildMouseClickAt(seq, ts, x, y, button, down)
+                            : input::buildMouseMoveAbsolute(seq, ts, x, y);
+    return m_rtc->sendControlPacket(pkt);
+}
+#endif
 
 bool SessionOrchestrator::setVideoLevel(int level) {
     m_desiredVideoLevel.store(level);

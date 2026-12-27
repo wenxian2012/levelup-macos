@@ -7,6 +7,38 @@
   },
   "configurePresets": [
     {
+      "name": "macos-native-release",
+      "displayName": "LevelUp Native (Apple Silicon, macOS 26+)",
+      "inherits": "macos-arm64-release",
+      "binaryDir": "${sourceDir}/build/macos-native-release",
+      "cacheVariables": {
+        "LEVELUP_NATIVE": "ON",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "26.0"
+      }
+    },
+    {
+      "name": "macos-arm64-release",
+      "displayName": "LevelUp for Apple Silicon",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/macos-arm64-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "12.0",
+        "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
+        "PLATFORM_DESKTOP": "ON",
+        "BUNDLE_MACOS_APP": "ON",
+        "LEVELUP_ENABLE_WEBRTC": "ON",
+        "MOONLIGHT_DESKTOP_USE_SYSTEM_PACKAGES": "ON",
+        "USE_SDL3": "ON"
+      }
+    },
+    {
       "name": "linux-release",
       "displayName": "Portable Linux Release",
       "description": "Native Linux release build with SDL3, embedded resources, and required VA-API H.264/HEVC decoding.",
@@ -118,6 +150,14 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "macos-native-release",
+      "configurePreset": "macos-native-release"
+    },
+    {
+      "name": "macos-arm64-release",
+      "configurePreset": "macos-arm64-release"
+    },
     {
       "name": "linux-release",
       "configurePreset": "linux-release"

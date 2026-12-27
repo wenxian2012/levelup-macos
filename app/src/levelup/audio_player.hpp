@@ -39,6 +39,9 @@ class AudioPlayer {
     uint64_t concealedPackets() const { return m_concealed.load(); }
     uint64_t trimmedPackets() const { return m_trimmed.load(); }
     int latencyMs() const { return m_latencyMs.load(); }
+#ifdef LEVELUP_MACOS
+    uint64_t underruns() const { return m_underruns.load(); }
+#endif
 
   private:
     struct Impl;
@@ -52,6 +55,9 @@ class AudioPlayer {
     std::atomic<uint64_t> m_concealed{0};
     std::atomic<uint64_t> m_trimmed{0};
     std::atomic<int> m_latencyMs{0};
+#ifdef LEVELUP_MACOS
+    std::atomic<uint64_t> m_underruns{0};
+#endif
 };
 
 } // namespace levelup::audio

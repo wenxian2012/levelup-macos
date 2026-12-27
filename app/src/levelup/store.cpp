@@ -8,6 +8,9 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#ifdef LEVELUP_MACOS
+#include <SDL3/SDL.h>
+#endif
 #include <unordered_set>
 
 namespace fs = std::filesystem;
@@ -160,6 +163,9 @@ GamesLibrary parseLibraryJson(std::string_view raw) {
                 if (g.contains("coverUrl") && g["coverUrl"].is_string()) {
                     ge.coverUrl = g["coverUrl"].get<std::string>();
                 }
+                if (g.contains("titleUrl") && g["titleUrl"].is_string()) {
+                    ge.titleUrl = g["titleUrl"].get<std::string>();
+                }
                 if (g.contains("description") && g["description"].is_string()) {
                     ge.description = g["description"].get<std::string>();
                 }
@@ -311,6 +317,8 @@ int normalizeVideoProfile(int profile) {
     return AppConfig::kQualityDefault;
 }
 
+int videoProfileMaxFps(int) { return 60; }
+
 int normalizeTouchMouseMode(int mode) {
     if (mode == AppConfig::kTouchMouseTrackpad || mode == AppConfig::kTouchMouseLocked) {
         return mode;
@@ -375,6 +383,23 @@ bool videoProfileIsNative(int videoProfile) {
     return profile == AppConfig::kQuality720Native || profile == AppConfig::kQuality1080Native;
 }
 
+#ifdef LEVELUP_MACOS
+namespace {
+std::string macUserPath(const char* directory) {
+    const char* home = std::getenv("HOME");
+    if (!home || !*home)
+        throw std::runtime_error("LevelUp could not locate the macOS user home");
+    return (fs::path(home) / "Library" / directory / "LevelUp").string();
+}
+}
+
+Store::Store() : Store(macUserPath("Application Support"),
+    (fs::path(SDL_GetBasePath() ? SDL_GetBasePath() : ".") /
+     "resources/levelup/games_library.json").string()) {
+    m_cacheDir = macUserPath("Caches");
+}
+#endif
+
 Store::Store(std::string rootDir, std::string romfsLibraryPath)
     : m_rootDir(std::move(rootDir)),
       m_romfsLibraryPath(std::move(romfsLibraryPath)) {
@@ -393,7 +418,13 @@ std::string Store::favoritesPath(int64_t userId) const {
     const std::string key = userId > 0 ? std::to_string(userId) : "guest";
     return m_rootDir + "/favorites_" + key + ".json";
 }
-std::string Store::coversDir() const { return m_rootDir + "/covers"; }
+std::string Store::coversDir() const {
+#ifdef LEVELUP_MACOS
+    if (!m_cacheDir.empty())
+        return m_cacheDir + "/covers";
+#endif
+    return m_rootDir + "/covers";
+}
 std::string Store::coverFilePath(std::string_view gameId) const {
     return coversDir() + "/" + sanitizeFilenameComponent(gameId) + ".jpg";
 }
@@ -690,6 +721,7 @@ bool Store::saveLibrary(const GamesLibrary& lib) const {
             {"gameName", g.name},
             {"gameFullName", g.fullName},
             {"coverUrl", g.coverUrl},
+            {"titleUrl", g.titleUrl},
             {"description", g.description},
             {"categories", g.categories},
         });
@@ -717,6 +749,7 @@ GamesLibrary Store::mergeOnlineGames(const GamesLibrary& existing,
         ge.name = og.gameName;
         ge.fullName = og.gameFullName.empty() ? og.gameName : og.gameFullName;
         ge.coverUrl = og.coverUrl;
+        ge.titleUrl = og.titleUrl;
         ge.description = og.description;
         for (const auto& c : og.categories) {
             if (!c.name.empty()) {

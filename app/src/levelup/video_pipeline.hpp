@@ -7,12 +7,17 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace levelup::video {
+
+#ifdef LEVELUP_MACOS
+struct MacVideoFrame;
+#endif
 
 struct CroppedUvResult {
     float uvData[4] = {0.0f, 0.0f, 1.0f, 1.0f};
@@ -86,6 +91,10 @@ class VideoPipeline {
 
     PipelineStatsSnapshot stats() const;
 
+#ifdef LEVELUP_MACOS
+    std::shared_ptr<const MacVideoFrame> latestMacFrame() const { return std::atomic_load(&m_macFrame); }
+#endif
+
   private:
     struct FrameItem {
         std::vector<uint8_t> annexb;
@@ -147,6 +156,9 @@ class VideoPipeline {
     std::atomic<uint32_t> m_decodeQueueWaitUs{0};
     std::atomic<int> m_width{0};
     std::atomic<int> m_height{0};
+#ifdef LEVELUP_MACOS
+    std::shared_ptr<const MacVideoFrame> m_macFrame;
+#endif
 };
 
 } // namespace levelup::video

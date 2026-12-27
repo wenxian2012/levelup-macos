@@ -16,6 +16,11 @@
 #include <memory>
 #include <string>
 
+#ifdef LEVELUP_MACOS
+#include "stream_input.hpp"
+#include "video_renderer.hpp"
+#endif
+
 #if defined(__SWITCH__) && defined(BOREALIS_USE_DEKO3D)
 class DKVideoRenderer;
 #endif
@@ -80,6 +85,10 @@ class LevelUpStreamView : public brls::Box {
     SessionOrchestrator m_orchestrator;
 #if defined(__SWITCH__) && defined(BOREALIS_USE_DEKO3D)
     std::unique_ptr<DKVideoRenderer> m_renderer;
+#endif
+#ifdef LEVELUP_MACOS
+    input::MacStreamInput m_macInput{m_orchestrator};
+    video::MacVideoRenderer m_macVideoRenderer;
 #endif
 
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);

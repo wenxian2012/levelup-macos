@@ -54,6 +54,7 @@ struct UserInfo {
     std::string headImg;
     std::string vipExpireTime;
     bool idleTime = false;
+    bool hasPowerInfo = false;
     int hpTotalPower = 0;
     int mpTotalPower = 0;
     int hpPower = 0;
@@ -114,6 +115,7 @@ struct GameListItem {
 
 struct GameDetailInfo {
     GameListItem game;
+    std::string previewImageUrl;
     bool collected = false;
     int64_t playedDuration = 0; // seconds
     int64_t remainDuration = 0; // seconds

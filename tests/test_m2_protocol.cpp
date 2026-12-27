@@ -87,6 +87,10 @@ int main() {
         };
         UserInfo ui;
         assert(parseUserInfoEnvelope(envData, ui));
+        assert(ui.hasPowerInfo);
+        UserInfo noBalance;
+        assert(parseUserInfoEnvelope({{"userInfo", {{"userId", 1001}}}}, noBalance));
+        assert(!noBalance.hasPowerInfo);
         assert(ui.hpMinutes() == 60);
         assert(ui.mpMinutes() == 15);
 

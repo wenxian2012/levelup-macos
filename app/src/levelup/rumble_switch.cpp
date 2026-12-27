@@ -769,6 +769,9 @@ void triggerUiHaptic(const UiHapticPulse& pulse) {
     if (g_uiHaptic.trigger(pulse, steadyMillisNow())) {
         g_guardCv.notify_all();
     }
+#elif defined(LEVELUP_MACOS)
+    if (!g_sessionRumbleActive.load() || g_sessionOverlayOpen.load())
+        playMacUiPulse(pulse);
 #else
     (void)pulse;
 #endif
@@ -831,6 +834,9 @@ void RumbleSwitch::start() {
         std::lock_guard lock(m_mu);
         m_coalescers[0].reset();
         m_coalescers[1].reset();
+#ifdef LEVELUP_MACOS
+        m_macStats = {};
+#endif
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
         if (!m_hwState) {
             m_hwState = new SwitchVibrationState();
@@ -846,7 +852,9 @@ void RumbleSwitch::start() {
     // 会话开始：让空闲看门狗停止补零，交给云端震动包驱动。
     setSessionOverlayOpen(false);
     setSessionRumbleActive(true);
+#ifndef LEVELUP_MACOS
     m_thread = std::thread([this]() { workerLoop(); });
+#endif
 }
 
 void RumbleSwitch::stop() {
@@ -886,6 +894,10 @@ void RumbleSwitch::submit(const RumbleEvent& ev) {
     bool urgent = false;
     {
         std::lock_guard lock(m_mu);
+#ifdef LEVELUP_MACOS
+        if (slot != 0 || !m_running.load() || m_overlayPaused.load()) return;
+        if (ev.lowFreq || ev.highFreq) ++m_macStats.requests;
+#endif
         urgent = m_coalescers[slot].submit(ev.lowFreq, ev.highFreq, unixMillisNow());
     }
     if (urgent) {
@@ -943,6 +955,10 @@ void RumbleSwitch::setStrengthPercent(int percent) {
         std::lock_guard lock(m_mu);
         m_coalescers[0].setStrength(strength);
         m_coalescers[1].setStrength(strength);
+#ifdef LEVELUP_MACOS
+        // A pending first packet must not escape after the slider reaches zero.
+        if (strength == 0) m_coalescers[0].submit(0, 0, unixMillisNow());
+#endif
     }
     m_cv.notify_one();
 }

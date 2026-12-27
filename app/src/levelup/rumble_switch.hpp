@@ -6,7 +6,12 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <thread>
+
+#ifdef LEVELUP_MACOS
+struct SDL_Gamepad;
+#endif
 
 namespace levelup::input {
 
@@ -121,7 +126,16 @@ class UiHapticScheduler {
 /// 向当前已连接的 Switch 手柄触发一次短促界面微震动脉冲。
 void triggerUiHaptic(const UiHapticPulse& pulse);
 
-/// Direct libnx HD Rumble bridge (bypasses Borealis SwitchInputManager amp=320.0f binary bug).
+#ifdef LEVELUP_MACOS
+struct MacRumbleStats {
+    int capability = -1; // -1: no active gamepad, 0: unsupported, 1: supported
+    uint64_t requests = 0, accepted = 0, errors = 0;
+};
+std::string testMacRumble(bool enabled, int strengthPercent);
+void playMacUiPulse(const UiHapticPulse& pulse);
+#endif
+
+/// Shared downlink and settings. Switch uses a libnx worker, macOS pumps SDL on the window thread.
 class RumbleSwitch {
   public:
     RumbleSwitch() = default;
@@ -142,6 +156,10 @@ class RumbleSwitch {
     void setPlayerVPadIds(uint16_t vpad1, uint16_t vpad2);
     void setPadRouting(bool p1HasHandheld, int p1WirelessSlot, int p2WirelessSlot);
     bool isActive() const { return m_active.load(); }
+#ifdef LEVELUP_MACOS
+    void pollMacRumble(SDL_Gamepad* pad, bool active);
+    MacRumbleStats macStats() const;
+#endif
 
   private:
     void workerLoop();
@@ -151,6 +169,13 @@ class RumbleSwitch {
     mutable std::mutex m_hwMu; // Serializes HID vibration writes against forceZero/overlay pause
     std::condition_variable m_cv;
     RumbleCoalescer m_coalescers[2];
+#ifdef LEVELUP_MACOS
+    MacRumbleStats m_macStats;
+    // Accessed only from the SDL window thread, never by WebRTC.
+    uint32_t m_macPadId = 0;
+    uint16_t m_macLow = 0, m_macHigh = 0;
+    uint64_t m_macRefresh = 0;
+#endif
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_active{false};
     std::atomic<bool> m_overlayPaused{false};

@@ -8,10 +8,14 @@
 
 #include <borealis.hpp>
 #include <curl/curl.h>
+#ifdef LEVELUP_MACOS
+#include <openssl/crypto.h>
+#else
 #include <mbedtls/ssl.h>
 #include <mbedtls/version.h>
 static_assert(MBEDTLS_VERSION_MAJOR >= 3,
               "LevelUp Switch 1 build must use MbedTLS 3.x headers, not portlibs 2.x");
+#endif
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
 
@@ -44,9 +48,11 @@ namespace levelup {
     auto ws = std::make_shared<rtc::WebSocket>(wsCfg);
     (void)ws;
 
+#ifndef LEVELUP_MACOS
     mbedtls_ssl_context sslCtx;
     mbedtls_ssl_init(&sslCtx);
     mbedtls_ssl_free(&sslCtx);
+#endif
 
     CURL* curl = curl_easy_init();
     if (curl) {
@@ -103,7 +109,11 @@ void logWebRtcBuildProbe() {
     const bool hasRemb = sdp.find("rtcp-fb:96 goog-remb") != std::string::npos;
 
     nlohmann::json probeJson = {
+#ifdef LEVELUP_MACOS
+        {"tls", OpenSSL_version(OPENSSL_VERSION)},
+#else
         {"mbedtls", MBEDTLS_VERSION_STRING},
+#endif
         {"curl", curl_version() ? curl_version() : "unknown"},
         {"h264HighProfile", hasHighProfile},
         {"rtcpFbNack", hasNack},

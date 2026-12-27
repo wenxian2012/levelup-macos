@@ -9,6 +9,10 @@
 #include "levelup/ui/lobby_theme.hpp"
 #include "levelup/ui_feedback.hpp"
 
+#ifdef LEVELUP_MACOS
+#include "video_decoder.hpp"
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -390,6 +394,19 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
         [this](bool focused) { onWindowFocusChanged(focused); });
 
     m_runLoopSub = brls::Application::getRunLoopEvent()->subscribe([this]() {
+#ifdef LEVELUP_MACOS
+        const auto frame = m_orchestrator.latestMacFrame();
+        const bool active = m_inputsBlocked && m_windowFocused && !m_exiting &&
+                            !m_overlayOpen && !m_virtualKeyboard.isOpen();
+        if (m_macInput.poll(active, m_cfg.invertStickY, isGameXboxAbxy(m_cfg.abxyLayoutMode),
+                            frame ? frame->width : 0, frame ? frame->height : 0)) {
+            auto alive = m_alive;
+            brls::sync([this, alive]() {
+                if (alive->load() && !m_exiting)
+                    openPauseOverlay();
+            });
+        }
+#endif
         pollDockOperationMode();
         if (m_windowFocused && !m_exiting && !m_popRequested) {
             updateSessionInfoTick();
@@ -568,6 +585,10 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
 }
 
 LevelUpStreamView::~LevelUpStreamView() {
+#ifdef LEVELUP_MACOS
+    m_macInput.release();
+    m_macVideoRenderer.reset(brls::Application::getNVGContext());
+#endif
     g_fastStreamingInput.store(false, std::memory_order_relaxed);
     g_skipBackgroundClear.store(false, std::memory_order_relaxed);
     g_pureVideoFrame.store(false, std::memory_order_relaxed);
@@ -708,7 +729,7 @@ void LevelUpStreamView::startSession() {
     lcfg.gameName = m_game.name;
     lcfg.width = m_targetWidth;
     lcfg.height = m_targetHeight;
-    lcfg.maxFps = 60;
+    lcfg.maxFps = videoProfileMaxFps(m_cfg.videoProfile);
     lcfg.videoLevel = videoProfileVideoLevel(m_cfg.videoProfile);
     lcfg.billingTier = videoProfileBillingTier(m_cfg.videoProfile);
     lcfg.vqFirst = m_cfg.vqFirst;
@@ -748,6 +769,10 @@ void LevelUpStreamView::setBorealisInputsBlocked(bool block) {
         return;
     }
     m_inputsBlocked = block;
+#ifdef LEVELUP_MACOS
+    if (!block)
+        m_macInput.release();
+#endif
     if (block) {
         brls::Application::blockInputs(true);
     } else {
@@ -831,6 +856,9 @@ void LevelUpStreamView::onWindowFocusChanged(bool focused) {
     logInfo(std::string("[StreamView] window focus ") + (focused ? "gained" : "lost"));
 
     if (!focused) {
+#ifdef LEVELUP_MACOS
+        m_macInput.release();
+#endif
         m_backgroundLostTime = std::chrono::steady_clock::now();
         m_orchestrator.setPausedForOverlay(true);
         m_orchestrator.setBackgroundPowerSave(true);
@@ -970,6 +998,23 @@ void LevelUpStreamView::draw(NVGcontext* vg,
 #endif
 #endif
 
+#ifdef LEVELUP_MACOS
+    const auto frame = m_orchestrator.latestMacFrame();
+    const int videoImage = m_macVideoRenderer.update(vg, frame);
+    if (frame && videoImage > 0 && width > 0 && height > 0) {
+        nvgBeginPath(vg);
+        nvgRect(vg, x, y, width, height);
+        nvgFillColor(vg, nvgRGB(0, 0, 0));
+        nvgFill(vg);
+        const float scale = std::min(width / frame->width, height / frame->height);
+        const float w = frame->width * scale, h = frame->height * scale;
+        const float left = x + (width - w) / 2, top = y + (height - h) / 2;
+        nvgBeginPath(vg);
+        nvgRect(vg, left, top, w, h);
+        nvgFillPaint(vg, nvgImagePattern(vg, left, top, w, h, 0, videoImage, 1));
+        nvgFill(vg);
+    }
+#endif
     updateBorealisPowerHooks();
 
     const bool firstFrameDecoded = m_orchestrator.hasFirstFrameDecoded();

@@ -1415,6 +1415,16 @@ class AppleSliderView : public brls::View {
             }));
     }
 
+#ifdef LEVELUP_MACOS
+    // Borealis normally skips non-focusable leaf views during pointer hit testing.
+    // Let the track receive clicks and drags while the row owns gamepad focus.
+    brls::View* hitTest(brls::Point point) override {
+        if (getVisibility() != brls::Visibility::VISIBLE || getAlpha() == 0.0f)
+            return nullptr;
+        return getFrame().pointInside(point) ? this : nullptr;
+    }
+#endif
+
     int value() const { return m_value; }
     int minVal() const { return m_min; }
     int maxVal() const { return m_max; }

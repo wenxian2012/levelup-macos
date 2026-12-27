@@ -1038,9 +1038,11 @@ void LevelUpLobbyActivity::onContentAvailable() {
     if (!m_cfg.cred.sessionKey.empty()) {
         refreshOnlineDataAsync(false);
     }
+#ifndef LEVELUP_MACOS
     if (m_cfg.autoCheckUpdate) {
         checkForUpdatesAsync(false);
     }
+#endif
     startDialPrewarm();
 }
 
@@ -3061,6 +3063,7 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
         });
     });
 
+#ifndef LEVELUP_MACOS
     const std::string updateHint = m_availableUpdate.has_value()
                                        ? ("新版本 v" + m_availableUpdate->version)
                                        : (std::string("v") + APP_VERSION);
@@ -3081,6 +3084,7 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
                 });
             });
 
+#endif
     addItem(VectorIconKind::Trash, pal.inkSecondary, "清除本地封面缓存", "清理", [this, alive, closeMenu]() {
         closeMenu([this, alive]() {
             if (!alive->load()) {
@@ -3988,6 +3992,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
         list->addView(lbl);
     };
 
+#ifndef LEVELUP_MACOS
     addSectionTitle("系统与更新", 2.0f);
 
     auto* autoUpdateCell = new AppleToggleRow(
@@ -4000,12 +4005,16 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
     list->addView(autoUpdateCell);
 
+#endif
     addSectionTitle("画面与音频", 10.0f);
 
     auto qualityCellHolder = std::make_shared<AppleSelectorRow*>(nullptr);
+    std::vector<std::string> qualityOptions{
+        "720p 超清 (1x)", "720p 准原生 (1x)", "1080p 超清 (1x)", "1080p 准原生 (1.5x)"
+    };
     auto* qualityCell = new AppleSelectorRow(
         "画质",
-        {"720p 超清 (1x)", "720p 准原生 (1x)", "1080p 超清 (1x)", "1080p 准原生 (1.5x)"},
+        std::move(qualityOptions),
         normalizeVideoProfile(m_cfg.videoProfile),
         pal,
         [this, qualityCellHolder](int idx) {
@@ -4103,6 +4112,15 @@ void LevelUpLobbyActivity::openSettingsModal() {
                 m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
         });
     list->addView(rumbleStrCell);
+
+#ifdef LEVELUP_MACOS
+    auto* testRumble = new ApplePillButton("测试手柄震动", AppleButtonTone::Secondary, pal, 42.0f);
+    testRumble->registerClickAction([this](brls::View*) {
+        brls::Application::notify(input::testMacRumble(m_cfg.rumbleEnabled, m_cfg.rumbleStrength));
+        return true;
+    });
+    list->addView(testRumble);
+#endif
 
     auto* uiHapticCell = new AppleToggleRow(
         "界面微震动反馈",
@@ -4249,7 +4267,11 @@ void LevelUpLobbyActivity::openSettingsModal() {
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
+#ifdef LEVELUP_MACOS
+    brls::Application::giveFocus(*qualityCellHolder);
+#else
     brls::Application::giveFocus(autoUpdateCell);
+#endif
 }
 
 void LevelUpLobbyActivity::applyVideoProfile(int profile) {

@@ -7,6 +7,10 @@
 #include <chrono>
 #include <cstring>
 
+#ifdef LEVELUP_MACOS
+#include "video_decoder.hpp"
+#endif
+
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
 #include <switch.h>
 extern "C" {
@@ -261,6 +265,9 @@ void VideoPipeline::stop() {
     if (m_watchdogThread.joinable()) {
         m_watchdogThread.join();
     }
+#ifdef LEVELUP_MACOS
+    std::atomic_store(&m_macFrame, std::shared_ptr<const MacVideoFrame>{});
+#endif
     {
         std::lock_guard lock(m_queueMu);
         m_frameQueue.clear();
@@ -575,7 +582,24 @@ PipelineStatsSnapshot VideoPipeline::stats() const {
 
 void VideoPipeline::decodeLoop() {
 #if !defined(__SWITCH__) || defined(LEVELUP_HOST_TEST) || !defined(BOREALIS_USE_DEKO3D)
-    // Host test path: drain queue without FFmpeg NVDEC
+#ifdef LEVELUP_MACOS
+    MacVideoDecoder decoder([this](std::shared_ptr<const MacVideoFrame> frame) {
+        if (!m_running.load() || m_paused.load())
+            return;
+        m_width.store(frame->width);
+        m_height.store(frame->height);
+        std::atomic_store(&m_macFrame, std::move(frame));
+        m_decodedFrames.fetch_add(1);
+        if (!m_firstFrameFired.exchange(true)) {
+            FirstFrameCallback cb;
+            {
+                std::lock_guard lock(m_cbMu);
+                cb = m_firstFrameCb;
+            }
+            if (cb) cb();
+        }
+    });
+#endif
     uint64_t decodeEmaUs = 0;
     uint64_t decQueueWaitEmaUs = 0;
     while (m_running.load()) {
@@ -596,12 +620,20 @@ void VideoPipeline::decodeLoop() {
         }
         const auto decodeStart = std::chrono::steady_clock::now();
         m_fedFrames.fetch_add(1);
+#ifdef LEVELUP_MACOS
+        if (!m_paused.load() && !decoder.submit(item.annexb.data(), item.dataLen, item.pts, item.flushBeforeFeed)) {
+            m_decodeErrors.fetch_add(1);
+            requestRecoveryKeyFrame("VideoToolbox submission failed");
+        }
+#else
         m_decodedFrames.fetch_add(1);
+#endif
         const auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - decodeStart).count();
         const uint64_t sampleUs = static_cast<uint64_t>(std::clamp<int64_t>(elapsedUs, 1, 999999));
         decodeEmaUs = (decodeEmaUs == 0) ? sampleUs : ((decodeEmaUs * 7ULL + sampleUs) / 8ULL);
         m_decodeTimeUs.store(static_cast<uint32_t>(decodeEmaUs), std::memory_order_relaxed);
+#ifndef LEVELUP_MACOS
         if (!m_firstFrameFired.exchange(true)) {
             FirstFrameCallback cb;
             {
@@ -610,6 +642,7 @@ void VideoPipeline::decodeLoop() {
             }
             if (cb) cb();
         }
+#endif
         recycleFrameBuffer(std::move(item.annexb));
     }
 #else

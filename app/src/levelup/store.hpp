@@ -18,6 +18,7 @@ struct GameEntry {
     std::string coverUrl;
     std::string description;
     std::vector<std::string> categories;
+    std::string titleUrl;
 };
 
 struct CategoryEntry {
@@ -97,8 +98,9 @@ std::string normalizeSearchStr(std::string_view s);
 std::string compactSearchStr(std::string_view s);
 std::vector<GameEntry> matchGames(const std::vector<GameEntry>& games, std::string_view query);
 
-/// 归一化画质档位（0=720p超清, 1=720p准原生, 2=1080p超清, 3=1080p准原生；非法值回落 1080p超清）。
+/// 归一化当前平台支持的画质档位。非法值回落到 1080p 超清。
 int normalizeVideoProfile(int profile);
+int videoProfileMaxFps(int videoProfile);
 
 /// 归一化触屏鼠标模式（仅接受 0=点击 / 1=触控板 / 2=鼠标锁定，其余值回落为 0）。
 int normalizeTouchMouseMode(int mode);
@@ -142,8 +144,13 @@ class Store {
   public:
     static constexpr size_t kMaxRecentGames = 12;
 
+#ifdef LEVELUP_MACOS
+    Store();
+    explicit Store(std::string rootDir, std::string romfsLibraryPath = {});
+#else
     explicit Store(std::string rootDir = "sdmc:/switch/levelup-nx",
                    std::string romfsLibraryPath = "romfs:/levelup/games_library.json");
+#endif
 
     const std::string& rootDir() const { return m_rootDir; }
     std::string configPath() const;
@@ -181,6 +188,9 @@ class Store {
 
     std::string m_rootDir;
     std::string m_romfsLibraryPath;
+#ifdef LEVELUP_MACOS
+    std::string m_cacheDir;
+#endif
 };
 
 } // namespace levelup

@@ -10,7 +10,7 @@ include(${EXTERN_PATH}/cmake/commonOption.cmake)
 option(USE_SHARED_LIB "Whether to use shared libs provided by system" OFF)
 cmake_dependent_option(USE_SYSTEM_FMT "" OFF "NOT USE_SHARED_LIB" ON)
 cmake_dependent_option(USE_SYSTEM_TINYXML2 "" OFF "NOT USE_SHARED_LIB" ON)
-option(LEVELUP_ENABLE_WEBRTC "Build Switch 1 with LevelUp libdatachannel WebRTC stack" OFF)
+option(LEVELUP_ENABLE_WEBRTC "Build the LevelUp libdatachannel WebRTC client" OFF)
 set(LEVELUP_SWITCH_DEPS_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build/deps/switch"
     CACHE PATH "Prefix containing cross-compiled Switch 1 MbedTLS 3 + libdatachannel")
 set(LEVELUP_SWITCH_FFMPEG_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build/deps/switch-ffmpeg-min"
@@ -26,9 +26,9 @@ endif ()
 
 if (APPLE AND PLATFORM_DESKTOP)
     option(BUNDLE_MACOS_APP "Bundle a app for macOS" ON)
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "" FORCE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "" FORCE)
-    set(CMAKE_XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "" FORCE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "")
+    set(CMAKE_XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}" CACHE STRING "")
     message(STATUS "CMAKE_OSX_ARCHITECTURES: ${CMAKE_OSX_ARCHITECTURES}")
 endif ()
 
@@ -112,6 +112,11 @@ set(PSN_VERSION  "01.06")
 set(PROJECT_AUTHOR "XITRIX")
 set(PROJECT_ICON ${CMAKE_CURRENT_SOURCE_DIR}/resources/img/levelup_icon.jpg)
 set(PROJECT_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+
+if (PLATFORM_MACOS AND LEVELUP_ENABLE_WEBRTC)
+    include(extern/cmake/levelup-macos.cmake)
+    return()
+endif ()
 
 if (PLATFORM_DESKTOP AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT USE_LIBROMFS)
     # Borealis appends "/resources/" to this prefix. This keeps non-embedded

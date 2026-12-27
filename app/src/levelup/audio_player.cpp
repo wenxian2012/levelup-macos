@@ -11,6 +11,13 @@
 #include <cstring>
 #include <thread>
 
+#ifdef LEVELUP_MACOS
+#include <SDL3/SDL.h>
+#include <opus/opus.h>
+#include <chrono>
+#include <memory>
+#endif
+
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
 #include <malloc.h>
 #include <opus/opus.h>
@@ -466,6 +473,207 @@ void AudioPlayer::pushOpusPacket(const uint8_t* data, size_t len, uint16_t rtpSe
     if (shouldWake) {
         impl->qcv.notify_one();
     }
+}
+
+#elif defined(LEVELUP_MACOS)
+
+namespace {
+constexpr int kMacSampleRate = 48000;
+constexpr int kMacChannels = 2;
+constexpr int kBytesPerMs = kMacSampleRate * kMacChannels * sizeof(int16_t) / 1000;
+constexpr int kStartBufferMs = 70;
+constexpr int kTargetBufferMs = 85;
+
+int64_t macAudioNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}
+
+struct AudioPlayer::Impl {
+    explicit Impl(AudioPlayer& player) : owner(player) {}
+    ~Impl() {
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+        }
+        wake.notify_one();
+        if (feeder.joinable())
+            feeder.join();
+        if (stream)
+            SDL_DestroyAudioStream(stream);
+        if (decoder)
+            opus_decoder_destroy(decoder);
+    }
+
+    void clearPlayback() {
+        SDL_PauseAudioStreamDevice(stream);
+        SDL_ClearAudioStream(stream);
+        playing = false;
+        jitter.reset();
+        opus_decoder_ctl(decoder, OPUS_RESET_STATE);
+        lastFrameSamples = 480;
+        owner.m_latencyMs.store(0);
+    }
+
+    void feed() {
+        std::unique_lock lock(mutex);
+        while (!stopping) {
+            if (owner.m_paused.load()) {
+                wake.wait(lock, [this] { return stopping || !owner.m_paused.load(); });
+                continue;
+            }
+
+            const int before = std::max(0, SDL_GetAudioStreamQueued(stream));
+            if (playing && before == 0) {
+                // Pause until we can again meet the device's callback demand.
+                SDL_PauseAudioStreamDevice(stream);
+                playing = false;
+                owner.m_underruns.fetch_add(1);
+            }
+
+            int queued = before;
+            while (queued < kBytesPerMs * kTargetBufferMs) {
+                const auto take = jitter.take(macAudioNowMs(), packet);
+                if (take == JitterBuffer::Take::None)
+                    break;
+                const bool conceal = take == JitterBuffer::Take::Conceal;
+                if (!conceal && packet.empty())
+                    continue;
+                const auto samples = opus_decode(decoder, conceal ? nullptr : packet.data(),
+                    conceal ? 0 : static_cast<int>(packet.size()), pcm.data(),
+                    conceal ? lastFrameSamples : 5760, 0);
+                if (samples <= 0) {
+                    owner.m_dropped.fetch_add(1);
+                    continue;
+                }
+
+                const int bytes = samples * kMacChannels * sizeof(int16_t);
+                if (!SDL_PutAudioStreamData(stream, pcm.data(), bytes)) {
+                    owner.m_dropped.fetch_add(1);
+                    break;
+                }
+                queued += bytes;
+                lastFrameSamples = samples;
+                if (conceal)
+                    owner.m_concealed.fetch_add(1);
+                else
+                    owner.m_decoded.fetch_add(1);
+            }
+            if (!playing && queued >= kBytesPerMs * kStartBufferMs)
+                playing = SDL_ResumeAudioStreamDevice(stream);
+            owner.m_latencyMs.store(queued / kBytesPerMs);
+
+            // New RTP packets wake us immediately. When there is queued PCM,
+            // also check the device periodically as it consumes the buffer.
+            const auto nextPacket = jitter.nextActionDelayMs(macAudioNowMs());
+            if (!playing && nextPacket < 0)
+                wake.wait(lock);
+            else
+                wake.wait_for(lock, std::chrono::milliseconds(6));
+        }
+    }
+
+    AudioPlayer& owner;
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::thread feeder;
+    JitterBuffer jitter;
+    std::vector<uint8_t> packet;
+    std::array<int16_t, 5760 * kMacChannels> pcm{};
+    OpusDecoder* decoder = nullptr;
+    SDL_AudioStream* stream = nullptr;
+    int lastFrameSamples = 480;
+    bool playing = false;
+    bool stopping = false;
+};
+
+AudioPlayer::~AudioPlayer() { stop(); }
+
+bool AudioPlayer::start() {
+    std::lock_guard lock(m_mu);
+    if (m_impl)
+        return true;
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        logWarn(std::string("[Audio] SDL audio unavailable: ") + SDL_GetError());
+        return false;
+    }
+    auto impl = std::make_unique<Impl>(*this);
+    int error = OPUS_OK;
+    impl->decoder = opus_decoder_create(kMacSampleRate, kMacChannels, &error);
+    if (impl->decoder) {
+        const SDL_AudioSpec spec{SDL_AUDIO_S16, kMacChannels, kMacSampleRate};
+        impl->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    }
+    m_paused.store(false);
+    m_dropped.store(0);
+    m_trimmed.store(0);
+    m_concealed.store(0);
+    m_decoded.store(0);
+    m_underruns.store(0);
+    m_latencyMs.store(0);
+    if (!impl->stream || !SDL_SetAudioStreamGain(impl->stream, m_volume.load() / 100.0f)) {
+        logWarn(std::string("[Audio] Opus/SDL output failed: ") +
+                (error == OPUS_OK ? SDL_GetError() : opus_strerror(error)));
+        impl.reset();
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return false;
+    }
+    impl->feeder = std::thread([state = impl.get()] { state->feed(); });
+    m_running.store(true);
+    m_impl = impl.release();
+    return true;
+}
+
+void AudioPlayer::stop() {
+    std::lock_guard lock(m_mu);
+    m_running.store(false);
+    m_paused.store(true);
+    if (m_impl) {
+        delete m_impl;
+        m_impl = nullptr;
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    }
+}
+
+void AudioPlayer::setPaused(bool paused) {
+    std::lock_guard lock(m_mu);
+    if (!m_impl) {
+        m_paused.store(paused);
+        return;
+    }
+    auto& impl = *m_impl;
+    {
+        std::lock_guard stateLock(impl.mutex);
+        if (m_paused.exchange(paused) == paused)
+            return;
+        if (paused)
+            impl.clearPlayback();
+    }
+    impl.wake.notify_one();
+}
+
+void AudioPlayer::setVolume(int volumePercent) {
+    std::lock_guard lock(m_mu);
+    const int volume = std::clamp(volumePercent, 0, 100);
+    m_volume.store(volume);
+    if (m_impl)
+        SDL_SetAudioStreamGain(m_impl->stream, volume / 100.0f);
+}
+
+void AudioPlayer::pushOpusPacket(const uint8_t* data, size_t len, uint16_t seq, uint32_t) {
+    std::lock_guard lock(m_mu);
+    if (!m_impl || m_paused.load() || !data || len == 0 || len > JitterBuffer::kMaxSlotBytes)
+        return;
+    auto& impl = *m_impl;
+    {
+        std::lock_guard stateLock(impl.mutex);
+        const auto trimmed = impl.jitter.trimmed();
+        if (!impl.jitter.push(seq, data, len, macAudioNowMs()))
+            m_dropped.fetch_add(1);
+        m_trimmed.fetch_add(impl.jitter.trimmed() - trimmed);
+    }
+    impl.wake.notify_one();
 }
 
 #else
