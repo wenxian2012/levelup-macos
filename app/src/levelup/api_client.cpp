@@ -524,6 +524,9 @@ GameListItem parseGameItem(const nlohmann::json& j, bool detailSchema) {
     if (j.contains("titleUrl") && j["titleUrl"].is_string()) {
         item.titleUrl = j["titleUrl"].get<std::string>();
     }
+    if (j.contains("videoUrl") && j["videoUrl"].is_string()) {
+        item.videoUrl = j["videoUrl"].get<std::string>();
+    }
     item.description = j.value("description", "");
     item.collected = j.value("collected", false);
 

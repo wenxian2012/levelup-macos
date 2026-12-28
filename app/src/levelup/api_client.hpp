@@ -111,6 +111,7 @@ struct GameListItem {
     std::string description;
     std::vector<GameCategoryTag> categories;
     bool collected = false;
+    std::string videoUrl;
 };
 
 struct GameDetailInfo {

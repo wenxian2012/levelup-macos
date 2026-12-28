@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // This test target has no account data. All game operations use a local stand-in.
@@ -80,7 +81,8 @@ private final class MockCore: LUCore {
       ) {}
       .buttonStyle(style)
       let size = NSHostingView(rootView: button).fittingSize
-      precondition(size.height == (immersive ? 44 : 40) && (120...160).contains(size.width))
+      let expected: CGFloat = preview ? (immersive ? 48 : 44) : (immersive ? 44 : 40)
+      precondition(size.height == expected && (120...180).contains(size.width))
     }
   }
   let standardButton = Button("完成") {}.buttonStyle(ActionStyle())
@@ -105,6 +107,13 @@ private final class MockCore: LUCore {
   precondition(BannerCrop.focus(for: "https://example.invalid/unknown.jpg") == 0.42)
   let a = model.games[0]
   let b = model.games[1]
+  precondition(a.videoUrl == "")
+  for url in ["", "file:///tmp/test.mp4", "http://example.org/test.mp4",
+              "https://example.org/bad.WEBM?q=1", "https://user@example.org/video.mp4"] {
+    precondition(PreviewSource(id: a.id, link: url) == nil)
+  }
+  let link = "https://example.org/preview.mp4?version=2"
+  precondition(PreviewSource(id: a.id, link: link)?.url.absoluteString == link)
   let files = HomeArtwork(game: a, portrait: core.coverPath(a.id))
   precondition(Set([files.portrait, files.title, files.scene]).count == 3)
   for size in [CGSize(width: 860, height: 490), CGSize(width: 1120, height: 686),
@@ -341,9 +350,93 @@ private final class MockCore: LUCore {
   model.launch(b)
   app.end()
   precondition(core.starts == 2 && core.stops == 2 && model.session == .idle)
-  print(
-    "PASS: catalog \(model.games.count), account, history, navigation, pinyin, controls, migration, one game, confirmation, failed release and relaunch"
-  )
-  fflush(stdout)
-  NSApp.terminate(nil)
+  Task { @MainActor in
+    do {
+      try await testHomePreview(app)
+      precondition(core.starts == 2)
+      print("PASS: catalog \(model.games.count), account, history, navigation, controls, single session, muted preview")
+      fflush(stdout)
+      NSApp.terminate(nil)
+    } catch {
+      fatalError("Home preview test: \(error)")
+    }
+  }
+}
+
+// Two seconds of generated frames. No accounts, network requests or bundled media.
+private func makePreviewClip(_ url: URL) async throws {
+  let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+  let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
+  ])
+  let buffers = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+    sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+  writer.add(input)
+  precondition(writer.startWriting())
+  writer.startSession(atSourceTime: .zero)
+  for i in 0..<48 {
+    while !input.isReadyForMoreMediaData {
+      if let error = writer.error { throw error }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    var pixel: CVPixelBuffer?
+    precondition(CVPixelBufferCreate(kCFAllocatorDefault, 320, 180, kCVPixelFormatType_32BGRA,
+                                     nil, &pixel) == kCVReturnSuccess)
+    let frame = pixel!
+    CVPixelBufferLockBaseAddress(frame, [])
+    memset(CVPixelBufferGetBaseAddress(frame), 60 + Int32(i * 3), CVPixelBufferGetBytesPerRow(frame) * 180)
+    CVPixelBufferUnlockBaseAddress(frame, [])
+    precondition(buffers.append(frame, withPresentationTime: CMTime(value: Int64(i), timescale: 24)))
+  }
+  input.markAsFinished()
+  await writer.finishWriting()
+  if let error = writer.error { throw error }
+}
+
+@MainActor private func testHomePreview(_ app: Application) async throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+  defer { try? FileManager.default.removeItem(at: url) }
+  try await makePreviewClip(url)
+  let source = PreviewSource(fixture: url)
+  let model = app.model!
+  let preview = model.preview
+  func waitFor(_ phase: HomePreview.Phase) async throws {
+    for _ in 0..<120 {
+      if preview.phase == phase { return }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    fatalError("Expected \(phase), got \(preview.phase), time \(preview.elapsed)")
+  }
+  preview.select(source, autoplay: true)
+  try await Task.sleep(for: .milliseconds(120))
+  precondition(preview.layer == nil && preview.phase == .ready)
+  preview.select(nil, autoplay: false)
+  try await Task.sleep(for: .milliseconds(800))
+  precondition(preview.layer == nil && preview.source == nil)
+  preview.select(source, autoplay: true)
+  try await waitFor(.playing)
+  precondition(preview.visible && preview.layer?.player?.isMuted == true)
+  let audio = try await preview.layer?.player?.currentItem?.asset.loadTracks(withMediaType: .audio)
+  precondition(audio?.isEmpty == true)
+  precondition(model.tools.contains(.preview))
+  model.lobbyFocus = .tool(.preview)
+  model.navigate(.confirm)
+  precondition(preview.expanded)
+  model.navigate(.confirm)
+  precondition(preview.phase == .paused && preview.layer?.player?.rate == 0)
+  model.navigate(.cancel)
+  precondition(!preview.expanded && model.panel == nil)
+  preview.toggle()
+  try await waitFor(.ended)
+  precondition(preview.duration <= 2.1)
+  preview.toggle()
+  try await waitFor(.playing)
+  let player = preview.layer?.player
+  preview.select(nil, autoplay: false)
+  precondition(player?.currentItem == nil && preview.layer == nil && !model.tools.contains(.preview))
+  preview.select(PreviewSource(fixture: url.appendingPathExtension("missing")), autoplay: false)
+  preview.toggleExpanded()
+  try await waitFor(.failed)
+  precondition(!preview.expanded && !preview.visible && preview.layer == nil)
+  preview.select(nil, autoplay: false)
 }

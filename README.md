@@ -1,16 +1,16 @@
-# LevelUp for macOS
+# LevelUp for macOS 1.0.0
 
 **Apple Silicon · macOS 26 或更高版本**　[下载 DMG 和校验文件](https://github.com/wenxian2012/levelup-macos/releases/latest) · [安装、按键与构建说明](docs/macos-arm64.md)
 
 这是基于 [John-L-CN/levelup-switch](https://github.com/John-L-CN/levelup-switch) v0.4.25 的社区移植版。使用 SwiftUI 和 AppKit 构建原生界面，通过 VideoToolbox 与 Metal 显示云游戏画面。感谢上游作者牛巨眼和 Moonlight-Switch 项目的贡献者。
 
-- 首页并排展示横版游戏卡片。选择游戏即可预览背景，再次确认查看详情。
+- 主页采用暗色全窗背景和香槟色按钮，按“最近游玩”和“最新上架”展示横版卡片。选中游戏停留 0.8 秒后自动静音预览最多 12 秒，按空格暂停或重播。预览不会启动云游戏。
 - 默认使用桌面模式。连接手柄后可按 ⌘G 切换主机模式。游戏在独立窗口中运行，支持手柄震动和强度调节。
 - 支持 720p 和 1080p。一次只能运行一款游戏，切到后台仍可能计时，请在游戏窗口确认结束。
 
-## 安装 Native 7
+## 安装 1.0.0
 
-1. 从本仓库的 Releases 下载同名的 `.dmg` 和 `.dmg.sha256` 文件。在下载目录运行 `shasum -a 256 -c LevelUp-0.4.25-macOS-arm64-native7.dmg.sha256`。
+1. 从 [1.0.0 发布页](https://github.com/wenxian2012/levelup-macos/releases/tag/macos-v1.0.0) 下载 `LevelUp-1.0.0-macOS-arm64.dmg` 和对应的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c LevelUp-1.0.0-macOS-arm64.dmg.sha256`。
 2. 确认结果为 `OK`，退出旧版，打开镜像并将 LevelUp 拖入“应用程序”。
 3. 本版采用临时签名，未经过 Apple 公证，macOS 可能阻止首次打开。请先核实下载来源及校验值，参阅 [Apple 的应用安全说明](https://support.apple.com/zh-cn/102445)。
 

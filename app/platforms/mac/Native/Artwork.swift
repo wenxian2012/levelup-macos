@@ -25,7 +25,7 @@ import SwiftUI
     await load(path: path) { game.cover }
   }
   static func load(
-    path: String, limit: Int = 1080, remote: @escaping @MainActor () async -> String
+    path: String, limit: Int = 1080, remote: (@MainActor () async -> String)? = nil
   ) async -> NSImage? {
     if let image = cached(path) { return image }
     if let existing = requests[path] { return await existing.value }
@@ -38,7 +38,7 @@ import SwiftUI
       }.value
       #if !OFFLINE_TESTS
         if decoded == nil {
-          guard let url = URL(string: await remote()), url.scheme == "https",
+          guard let remote, let url = URL(string: await remote()), url.scheme == "https",
             let (data, response) = try? await URLSession.shared.data(from: url),
             (response as? HTTPURLResponse)?.statusCode == 200
           else { return nil }
@@ -117,9 +117,18 @@ struct HomeImage: View {
     .clipped().accessibilityHidden(true)
     .animation(reduced ? nil : .easeOut(duration: 0.22), value: image)
     .task(id: files) {
-      if let scene {
-        loaded = (files.scene, scene)
-        return
+      if background {
+        // Prefer an existing screenshot over flashing a title logo while fetching the clip.
+        if let scene {
+          loaded = (files.scene, scene)
+          return
+        }
+        if let cached = await Covers.load(path: files.scene, limit: 1920) {
+          guard !Task.isCancelled else { return }
+          loaded = (files.scene, cached)
+          return
+        }
+        guard !Task.isCancelled else { return }
       }
       let cover = game.landscape.isEmpty ? nil :
         await Covers.load(path: files.title) { game.landscape }

@@ -5,7 +5,6 @@ cd "$(dirname "$0")/.."
 preset="${LEVELUP_MACOS_PRESET:-macos-native-release}"
 built="$PWD/build/$preset/LevelUp.app"
 if [[ "$preset" == macos-native-release ]]; then
-    : "${LEVELUP_MACOS_PACKAGE_SUFFIX:=native7}"
     : "${LEVELUP_MACOS_DMG_ONLY:=1}"
     [[ "$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$built/Contents/Info.plist")" == 26.0 ]]
 fi

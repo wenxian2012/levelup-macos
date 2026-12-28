@@ -3,6 +3,7 @@ import SwiftUI
 
 struct Game: Identifiable, Decodable, Hashable {
   let id, name, full, cover, landscape, summary: String
+  let videoUrl: String?
   let tags: [String]
 }
 
@@ -23,7 +24,7 @@ enum HomeRow: String {
   case recent = "最近游玩"
   case latest = "最新上架"
 }
-enum LobbyTool: CaseIterable { case mode, search, sync, settings, account }
+enum LobbyTool: CaseIterable { case mode, search, sync, settings, account, preview }
 enum LobbyFocus: Equatable {
   case games, categories
   case tool(LobbyTool)
@@ -141,6 +142,13 @@ enum Session: Equatable {
   var selected = ""
   var lobbyFocus = LobbyFocus.games
   var showingGrid: Bool { page != .home || !query.isEmpty }
+  let preview = HomePreview()
+  var lobbyActive = false
+  var previewSource: PreviewSource? {
+    guard lobbyActive, !showingGrid, panel == nil, visiblePanel == nil,
+          session == .idle, message.isEmpty, let game = homeGame else { return nil }
+    return PreviewSource(id: game.id, link: game.videoUrl)
+  }
   private(set) var homeRow = HomeRow.latest
   private(set) var latestGames = [Game]()
   var homeRows: [HomeRow] { recentGames.isEmpty ? [.latest] : [.recent, .latest] }
@@ -160,7 +168,15 @@ enum Session: Equatable {
   var padMode = false
   var connected = false
   var padName = ""
-  var tools: [LobbyTool] { LobbyTool.allCases.filter { $0 != .mode || connected } }
+  var tools: [LobbyTool] {
+    LobbyTool.allCases.filter {
+      switch $0 {
+      case .mode: return connected
+      case .preview: return preview.source != nil
+      default: return true
+      }
+    }
+  }
   func updateController(_ available: Bool, name: String) {
     padName = name
     guard available != connected else { return }
@@ -544,6 +560,14 @@ enum Session: Equatable {
     }
   }
   func navigate(_ key: Pad) {
+    if preview.expanded && panel == nil {
+      switch key {
+      case .confirm: preview.toggle()
+      case .cancel, .back, .start: preview.toggleExpanded()
+      default: break
+      }
+      return
+    }
     if key == .cancel && panel != nil {
       cancelPanel()
       return
@@ -672,6 +696,7 @@ enum Session: Equatable {
             case .sync: if !syncBusy { refresh() }
             case .settings: panel = .settings
             case .account: openAccount()
+            case .preview: preview.toggleExpanded()
             }
           }
         case .categories:

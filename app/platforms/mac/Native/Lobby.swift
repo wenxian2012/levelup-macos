@@ -3,10 +3,15 @@ import SwiftUI
 struct Lobby: View {
   @Bindable var model: Library
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var searching: Bool
   @State private var searchVisible = false
   @State private var presentedPanel: Panel?
   @State private var closingSheet = false
+  private var home: Bool { !model.showingGrid }
+  private var previewSource: PreviewSource? {
+    searchVisible || searching || presentedPanel != nil || closingSheet ? nil : model.previewSource
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -22,6 +27,10 @@ struct Lobby: View {
       }
       if model.connected { hints }
     }
+    .opacity(model.preview.expanded ? 0 : 1)
+    .allowsHitTesting(!model.preview.expanded)
+    .accessibilityHidden(model.preview.expanded)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.preview.expanded)
     .background {
       if !model.showingGrid, let game = model.homeGame {
         HomeBackdrop(model: model, game: game).ignoresSafeArea()
@@ -29,6 +38,23 @@ struct Lobby: View {
         Color.canvas.ignoresSafeArea()
       }
     }
+    .overlay(alignment: .bottom) {
+      if model.preview.expanded {
+        PreviewControls(model: model).padding(.bottom, 32)
+      }
+    }
+    .environment(\.colorScheme, home ? .dark : scheme)
+    .onChange(of: previewSource, initial: true) { _, source in
+      model.preview.select(source, autoplay: !reduceMotion)
+      if source == nil, model.lobbyFocus == .tool(.preview) { model.lobbyFocus = .games }
+    }
+    .onChange(of: reduceMotion) { _, reduced in
+      if reduced {
+        model.preview.select(nil, autoplay: false)
+        model.preview.select(previewSource, autoplay: false)
+      }
+    }
+    .onDisappear { model.preview.select(nil, autoplay: false) }
     // AppKit may reuse the previous sheet's frame when its item changes in place.
     // Wait for dismissal so the next panel gets its own fitted window.
     .sheet(item: $presentedPanel, onDismiss: sheetClosed) { panel in
@@ -130,14 +156,21 @@ struct Lobby: View {
           model.selectPage(page)
         } label: {
           Label(page.rawValue, systemImage: page.symbol)
-            .font(model.immersive ? .title3.bold() : .headline).lineLimit(1)
+            .font(home ? .system(size: model.immersive && !compact ? 20 : model.immersive ? 15 : 13,
+                                weight: active ? .semibold : .medium)
+                       : (model.immersive ? .title3.bold() : .headline)).lineLimit(1)
             .frame(
               width: compact ? (model.immersive ? 91 : 78) : (model.immersive ? 122 : 93),
-              height: model.immersive ? 38 : 30
+              height: model.immersive ? (home ? 44 : 38) : 30
             )
-        }.buttonStyle(SegmentStyle(selected: active))
+        }.buttonStyle(SegmentStyle(selected: active, home: home))
       }
-    }.padding(3).background(.quaternary, in: Capsule())
+    }.padding(3).background {
+      if home {
+        Capsule().fill(.black.opacity(0.34)).background(.ultraThinMaterial, in: Capsule())
+          .overlay { Capsule().strokeBorder(.white.opacity(0.14)) }
+      } else { Capsule().fill(.quaternary) }
+    }
   }
   private var header: some View {
     GeometryReader { geo in
@@ -201,14 +234,13 @@ struct Lobby: View {
         }.buttonStyle(.plain).help(model.core.signedIn ? "个人中心" : "扫码登录")
           .accessibilityLabel(model.account)
           .ring(model.lobbyFocus == .tool(.account), radius: size / 2)
-      }.buttonStyle(RoundControl(size: size, icon: scheme == .dark ? .white : .black))
+      }.buttonStyle(RoundControl(size: size, icon: home || scheme == .dark ? .white : .black))
         .frame(width: geo.size.width, height: geo.size.height)
     }.frame(height: model.immersive ? 84 : 64)
       .padding(.horizontal, model.immersive ? 38 : 24)
       .background {
         if !model.showingGrid, model.homeGame != nil {
-          Rectangle().fill(.regularMaterial)
-            .overlay(Color.canvas.opacity(0.48)).gesture(WindowDragGesture())
+          Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
         } else {
           Color.canvas.gesture(WindowDragGesture())
         }
@@ -292,13 +324,21 @@ struct Lobby: View {
       }
       hint(
         .confirm,
-        model.lobbyFocus != .games ? "选择" : model.filtered.isEmpty ? model.emptyActionTitle : "查看详情"
+        model.lobbyFocus == .tool(.preview) ? "观看预览" :
+          model.lobbyFocus != .games ? "选择" : model.filtered.isEmpty ? model.emptyActionTitle : "查看详情"
       )
       .padding(.horizontal, 14)
-      .background(Color.actionFill, in: Capsule()).foregroundStyle(Color.actionText)
+      .background(home ? Color.cream : .actionFill, in: Capsule())
+      .foregroundStyle(home ? Color.black : .actionText)
     }.font(model.immersive ? .title3 : .headline).lineLimit(1)
       .padding(.horizontal, model.immersive ? 46 : 26).padding(.vertical, model.immersive ? 10 : 8)
-      .background(.bar)
+      .background {
+        if home {
+          Color.black.opacity(0.18).overlay(alignment: .top) {
+            Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
+          }
+        } else { Rectangle().fill(.bar) }
+      }
   }
   @ViewBuilder private var alerts: some View {
     if let current = model.session.game {

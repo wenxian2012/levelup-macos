@@ -237,7 +237,7 @@ struct Panels: View {
             LabeledContent(
               "LevelUp",
               value:
-                "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Native 7"
+                "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")"
             )
             Button("开源许可证") {
               if let url = Bundle.main.resourceURL {

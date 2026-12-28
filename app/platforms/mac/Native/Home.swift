@@ -3,28 +3,31 @@ import SwiftUI
 struct HomeBackdrop: View {
   let model: Library
   let game: Game
+  @Environment(\.accessibilityReduceMotion) private var reduced
   var body: some View {
     let shade = Color(red: 0.035, green: 0.043, blue: 0.06)
     return Color.black
       .overlay { HomeImage(game: game, core: model.core, background: true) }
+      .overlay { PreviewVideo(preview: model.preview) }
       .overlay {
-        LinearGradient(
-          stops: [
-            .init(color: shade.opacity(0.96), location: 0),
-            .init(color: shade.opacity(0.86), location: 0.18),
-            .init(color: shade.opacity(0.48), location: 0.39),
-            .init(color: .clear, location: 0.76),
+        ZStack {
+          LinearGradient(stops: [
+            .init(color: shade.opacity(0.86), location: 0),
+            .init(color: shade.opacity(0.61), location: 0.27),
+            .init(color: shade.opacity(0.07), location: 0.63),
+            .init(color: shade.opacity(0.05), location: 1),
           ], startPoint: .leading, endPoint: .trailing)
-      }
-      .overlay {
-        LinearGradient(
-          stops: [
-            .init(color: .black.opacity(0.36), location: 0),
+          LinearGradient(stops: [
+            .init(color: shade.opacity(0.84), location: 0),
+            .init(color: shade.opacity(0.34), location: 0.12),
             .init(color: .clear, location: 0.24),
-            .init(color: .black.opacity(0.16), location: 0.42),
-            .init(color: .black.opacity(0.68), location: 0.72),
-            .init(color: .black.opacity(0.9), location: 1),
+            .init(color: .clear, location: 0.36),
+            .init(color: shade.opacity(0.5), location: 0.49),
+            .init(color: shade.opacity(0.91), location: 0.64),
+            .init(color: shade, location: 1),
           ], startPoint: .top, endPoint: .bottom)
+        }.opacity(model.preview.expanded ? 0 : 1)
+         .animation(reduced ? nil : .easeOut(duration: 0.2), value: model.preview.expanded)
       }
       .allowsHitTesting(false)
   }
@@ -34,14 +37,14 @@ struct HomeLayout {
   static let ratio: CGFloat = 460.0 / 215
   let margin, width, heroHeight, heading, bottom, availableWidth: CGFloat
   init(size: CGSize, console: Bool, rows: Int) {
-    margin = console ? 46 : 32
+    margin = console ? 46 : 38
     availableWidth = size.width - margin * 2
-    heading = console ? 42 : 34
-    bottom = console ? 22 : 16
+    heading = console ? 42 : 38
+    bottom = console ? 22 : 24
     let minimum: CGFloat = console ? 180 : 156
     let count = CGFloat(max(1, rows))
     let available = (size.height - bottom - minimum) / count - heading - 18
-    let columns: CGFloat = console ? 4.4 : 4.65
+    let columns: CGFloat = console ? 4.4 : 5
     width = max(
       145, min((availableWidth + 16) / columns - 16, available * Self.ratio, console ? 366 : 298))
     heroHeight = max(minimum, size.height - bottom - count * (width / Self.ratio + heading + 18))
@@ -77,7 +80,8 @@ struct Home: View {
   }
 
   private func hero(_ layout: HomeLayout) -> some View {
-    let action = ActionStyle.game(immersive: model.immersive, overArtwork: true)
+    let action = ActionStyle.game(immersive: model.immersive, overArtwork: true,
+                                  compact: layout.availableWidth < 1108)
     let compact = layout.heroHeight < 224
     return VStack(alignment: .leading, spacing: compact ? 8 : 14) {
       if !game.tags.isEmpty {
@@ -92,13 +96,19 @@ struct Home: View {
         .shadow(color: .black.opacity(0.65), radius: 8, y: 2)
         .accessibilityAddTraits(.isHeader)
       HStack(spacing: 12) {
-        Button("游戏详情", systemImage: "arrow.up.right") { model.pick(game) }
-          .buttonStyle(action)
+        Button { model.pick(game) } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "arrow.up.right").frame(width: 20)
+            Text("游戏详情")
+          }
+        }.buttonStyle(action)
         FavoriteButton(model: model, game: game, size: action.height, overArtwork: true)
+        Spacer(minLength: 8)
+        if model.preview.source != nil && !model.preview.expanded { PreviewControls(model: model) }
       }
     }
     .padding(.horizontal, layout.margin)
-    .padding(.bottom, compact ? 12 : min(48, layout.heroHeight * 0.1))
+    .padding(.bottom, compact ? 12 : min(32, layout.heroHeight * 0.07))
     .frame(maxWidth: .infinity, alignment: .leading)
     .frame(height: layout.heroHeight, alignment: .bottom)
   }
@@ -156,7 +166,7 @@ private struct CoverRow: View {
                     let focused = selected && model.lobbyFocus == .games
                     RoundedRectangle(cornerRadius: focused ? 15 : 12)
                       .stroke(focused ? Color.cream : .white.opacity(hovered == item.id ? 0.9 : 0.16),
-                              lineWidth: focused ? 3 : hovered == item.id ? 2 : 1)
+                              lineWidth: focused ? (model.immersive ? 4 : 2) : hovered == item.id ? 2 : 1)
                       .padding(focused ? -4 : 0)
                   }
                   .contentShape(.rect(cornerRadius: 12))

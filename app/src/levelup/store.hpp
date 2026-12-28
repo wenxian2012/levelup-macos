@@ -19,6 +19,7 @@ struct GameEntry {
     std::string description;
     std::vector<std::string> categories;
     std::string titleUrl;
+    std::string videoUrl;
 };
 
 struct CategoryEntry {

@@ -166,6 +166,9 @@ GamesLibrary parseLibraryJson(std::string_view raw) {
                 if (g.contains("titleUrl") && g["titleUrl"].is_string()) {
                     ge.titleUrl = g["titleUrl"].get<std::string>();
                 }
+                if (g.contains("videoUrl") && g["videoUrl"].is_string()) {
+                    ge.videoUrl = g["videoUrl"].get<std::string>();
+                }
                 if (g.contains("description") && g["description"].is_string()) {
                     ge.description = g["description"].get<std::string>();
                 }
@@ -722,6 +725,7 @@ bool Store::saveLibrary(const GamesLibrary& lib) const {
             {"gameFullName", g.fullName},
             {"coverUrl", g.coverUrl},
             {"titleUrl", g.titleUrl},
+            {"videoUrl", g.videoUrl},
             {"description", g.description},
             {"categories", g.categories},
         });
@@ -750,6 +754,7 @@ GamesLibrary Store::mergeOnlineGames(const GamesLibrary& existing,
         ge.fullName = og.gameFullName.empty() ? og.gameName : og.gameFullName;
         ge.coverUrl = og.coverUrl;
         ge.titleUrl = og.titleUrl;
+        ge.videoUrl = og.videoUrl;
         ge.description = og.description;
         for (const auto& c : og.categories) {
             if (!c.name.empty()) {

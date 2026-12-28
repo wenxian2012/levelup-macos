@@ -275,6 +275,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return .terminateCancel
   }
   func applicationWillTerminate(_ notification: Notification) {
+    model?.preview.select(nil, autoplay: false)
     clock?.invalidate()
     if let events { NSEvent.removeMonitor(events) }
     model?.core.cancelLogin()
@@ -288,10 +289,24 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return true
   }
   func windowDidResignKey(_ note: Notification) {
+    if note.object as? NSWindow === lobby { model.lobbyActive = false }
     if note.object as? NSWindow === game {
       model.core.releaseControls()
       lastFlags = []
     }
+  }
+  func windowDidBecomeKey(_ note: Notification) {
+    if note.object as? NSWindow === lobby { updateLobbyActivity() }
+  }
+  func windowDidChangeOcclusionState(_ note: Notification) {
+    if note.object as? NSWindow === lobby { updateLobbyActivity() }
+  }
+  func applicationDidBecomeActive(_ notification: Notification) { updateLobbyActivity() }
+  func applicationDidResignActive(_ notification: Notification) { model?.lobbyActive = false }
+  private func updateLobbyActivity() {
+    guard let lobby, let model else { return }
+    model.lobbyActive = NSApp.isActive && lobby.isKeyWindow && !lobby.isMiniaturized
+      && lobby.occlusionState.contains(.visible)
   }
   func windowDidMiniaturize(_ note: Notification) {
     if note.object as? NSWindow === game { model.core.suspend(true) }

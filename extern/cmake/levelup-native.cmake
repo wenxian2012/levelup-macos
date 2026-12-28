@@ -35,12 +35,14 @@ native_test(native-rumble tests/test_macos_rumble.cpp)
 target_sources(LevelUpCore PRIVATE ${mac}/Bridge/LevelUp.mm)
 file(GLOB swift_files CONFIGURE_DEPENDS "${mac}/Native/*.swift")
 add_executable(LevelUp MACOSX_BUNDLE ${swift_files})
+# macOS releases are versioned independently of the upstream Switch client.
+set(LEVELUP_MACOS_VERSION "1.0.0")
 set_target_properties(LevelUp PROPERTIES Swift_LANGUAGE_VERSION 5
     MACOSX_BUNDLE_INFO_PLIST "${mac}/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_NAME "LevelUp"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.john-l-cn.levelup"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${LEVELUP_VERSION}.7"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "${LEVELUP_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${LEVELUP_MACOS_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${LEVELUP_MACOS_VERSION}"
     MACOSX_BUNDLE_ICON_FILE "LevelUp.icns")
 target_compile_options(LevelUp PRIVATE -parse-as-library -import-objc-header "${mac}/Bridge/LevelUp.h")
 target_link_libraries(LevelUp PRIVATE "$<LINK_ONLY:LevelUpCore>" "-framework SwiftUI")

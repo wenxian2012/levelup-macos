@@ -96,6 +96,11 @@ extension Application {
       if e.type == .keyDown && !e.modifierFlags.contains(.command) && model.panel == nil
         && lobby.isKeyWindow && !(lobby.firstResponder is NSTextView)
       {
+        if e.keyCode == 49, model.preview.source != nil,
+          e.modifierFlags.intersection([.option, .control]).isEmpty {
+          if !e.isARepeat { model.preview.toggle() }
+          return nil
+        }
         if let key = [123: Pad.left, 124: .right, 125: .down, 126: .up, 36: .confirm, 53: .cancel][
           Int(e.keyCode)]
         {

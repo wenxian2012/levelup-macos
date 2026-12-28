@@ -2,7 +2,7 @@ import SwiftUI
 
 extension Color {
   static let canvas = Color(nsColor: .windowBackgroundColor)
-  static let cream = Color(red: 1, green: 0.94, blue: 0.84)
+  static let cream = Color(.sRGB, red: 1, green: 240.0 / 255, blue: 214.0 / 255)
   static let actionFill = Color(
     nsColor: NSColor(name: nil) { appearance in
       appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -46,10 +46,12 @@ struct ActionStyle: ButtonStyle {
   enum Kind { case primary, artwork, secondary, warning, destructive }
   var kind: Kind = .primary
   var height: CGFloat = 36
+  var compact = false
   @Environment(\.isEnabled) private var enabled
 
-  static func game(immersive: Bool, overArtwork: Bool = false) -> Self {
-    Self(kind: overArtwork ? .artwork : .primary, height: immersive ? 44 : 40)
+  static func game(immersive: Bool, overArtwork: Bool = false, compact: Bool = false) -> Self {
+    Self(kind: overArtwork ? .artwork : .primary,
+         height: overArtwork ? (immersive ? 48 : 44) : (immersive ? 44 : 40), compact: compact)
   }
 
   private var colors: (fill: Color, text: Color) {
@@ -64,9 +66,9 @@ struct ActionStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(.system(size: height == 36 ? 13 : height == 40 ? 14 : 16, weight: .semibold))
+      .font(.system(size: fontSize, weight: .semibold))
       .lineLimit(1)
-      .padding(.horizontal, height == 36 ? 16 : height == 40 ? 18 : 24)
+      .padding(.horizontal, inset)
       .frame(minWidth: height == 36 ? 72 : 120, minHeight: height, maxHeight: height)
       .fixedSize()
       .foregroundStyle(colors.text)
@@ -75,14 +77,23 @@ struct ActionStyle: ButtonStyle {
       .contentShape(Capsule())
       .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.46)
   }
+  private var fontSize: CGFloat {
+    if height == 48 { return compact ? 15 : 20 }
+    return height == 36 ? 13 : height == 40 ? 14 : 16
+  }
+  private var inset: CGFloat {
+    if height == 48 { return compact ? 12 : 20 }
+    return height == 36 ? 16 : height == 40 ? 18 : 24
+  }
 }
 
 struct SegmentStyle: ButtonStyle {
   let selected: Bool
+  var home = false
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .foregroundStyle(selected ? Color.actionText : .primary)
-      .background(selected ? Color.actionFill : .clear, in: Capsule())
+      .foregroundStyle(selected ? (home ? Color.black : .actionText) : .primary)
+      .background(selected ? (home ? Color.cream : .actionFill) : .clear, in: Capsule())
       .contentShape(Rectangle())
       .opacity(configuration.isPressed ? 0.75 : 1)
       .accessibilityAddTraits(selected ? .isSelected : [])

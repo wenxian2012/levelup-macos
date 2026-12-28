@@ -177,7 +177,8 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
     for (const auto& g : _library.games)
     {
         records.push_back({ { "id", g.gameId }, { "name", g.name }, { "full", g.fullName }, { "cover", g.coverUrl },
-            { "landscape", g.titleUrl }, { "summary", g.description }, { "tags", g.categories } });
+            { "landscape", g.titleUrl }, { "videoUrl", g.videoUrl },
+            { "summary", g.description }, { "tags", g.categories } });
     }
     return encode(records);
 }

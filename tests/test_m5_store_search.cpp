@@ -214,15 +214,18 @@ int main() {
     // Portrait-only caches remain readable. Online updates retain both image URLs.
     {
         assert(store.loadLibrary().games.front().titleUrl.empty());
+        assert(store.loadLibrary().games.front().videoUrl.empty());
         api::ListGamesResult list;
         auto data = nlohmann::json::parse(R"({"list":[
-          {"gameId":"one","coverUrl":"https://example.org/box","titleUrl":"https://example.org/wide"},
-          {"gameId":"two","titleUrl":null}]})");
+          {"gameId":"one","coverUrl":"https://example.org/box","titleUrl":"https://example.org/wide",
+           "videoUrl":"https://example.org/video.mp4?ver=1"},
+          {"gameId":"two","titleUrl":null,"videoUrl":null}]})");
         assert(api::parseGameListEnvelope(data, list));
         assert(store.saveLibrary(Store::mergeOnlineGames({}, list.list)));
         const auto lib = store.loadLibrary();
         assert(lib.games.size() == 2 && lib.games[0].coverUrl == "https://example.org/box");
         assert(lib.games[0].titleUrl == "https://example.org/wide" && lib.games[1].titleUrl.empty());
+        assert(lib.games[0].videoUrl == "https://example.org/video.mp4?ver=1" && lib.games[1].videoUrl.empty());
         api::GameDetailInfo detail;
         auto media = nlohmann::json::parse(R"({"gameInfo":{"id":"one","resources":[
           {"type":"video","url":"https://example.org/clip.mp4"},null,{"type":"img","url":null},
