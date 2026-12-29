@@ -9,6 +9,10 @@ if [[ "$preset" == macos-native-release ]]; then
     [[ "$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$built/Contents/Info.plist")" == 26.0 ]]
 fi
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$built/Contents/Info.plist")"
+build_number="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$built/Contents/Info.plist")"
+if [[ "$build_number" == "${version}b"* ]]; then
+    : "${LEVELUP_MACOS_PACKAGE_SUFFIX:=beta${build_number##*b}}"
+fi
 binary="$built/Contents/MacOS/LevelUp"
 [[ "$(lipo -archs "$binary")" == arm64 ]] || { echo "Expected an arm64 bundle" >&2; exit 1; }
 if ! otool -L "$binary" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print; bad=1 } END { exit bad }'; then
@@ -48,9 +52,15 @@ mv "$app" "$stage/image/LevelUp.app"
 ln -s /Applications "$stage/image/Applications"
 hdiutil create -srcfolder "$stage/image" -volname "LevelUp ${version}" -format UDZO "$stage/$image"
 # DiskImages may still hold the file immediately after create. Never ship without verification.
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4 5 6; do
     if hdiutil verify "$stage/$image"; then break; fi
-    if [[ "$attempt" == 3 ]]; then exit 1; fi
+    if [[ "$attempt" == 6 ]]; then exit 1; fi
+    if [[ "$attempt" == 2 ]]; then
+        # Verify and ship an independent copy if DiskImages still holds the original inode.
+        mv "$stage/$image" "$stage/created.dmg"
+        cp "$stage/created.dmg" "$stage/$image"
+        cmp "$stage/created.dmg" "$stage/$image"
+    fi
     sleep "$attempt"
 done
 if [[ "${LEVELUP_MACOS_DMG_ONLY:-0}" != 1 ]]; then

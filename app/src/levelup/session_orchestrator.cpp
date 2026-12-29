@@ -1594,6 +1594,24 @@ bool SessionOrchestrator::sendMacGamepad(const input::GamepadState& state) {
     return m_rtc->sendControlPacket(packet, sizeof(packet));
 }
 
+bool SessionOrchestrator::sendMacDelta(int16_t dx, int16_t dy) {
+    std::lock_guard lock(m_compMu);
+    return m_rtc && (dx || dy) && m_rtc->sendControlPacket(
+        input::buildMouseMoveRelative(m_input.nextSeq(), unixMillisNow(), dx, dy));
+}
+
+bool SessionOrchestrator::sendMacButton(uint8_t button, bool down) {
+    std::lock_guard lock(m_compMu);
+    return m_rtc && button >= input::kMouseLeft && button <= input::kMouseRight &&
+        m_rtc->sendControlPacket(input::buildMouseButton(m_input.nextSeq(), unixMillisNow(), button, down));
+}
+
+bool SessionOrchestrator::sendMacWheel(int direction) {
+    std::lock_guard lock(m_compMu);
+    return m_rtc && direction && m_rtc->sendControlPacket(
+        input::buildMouseScroll(m_input.nextSeq(), unixMillisNow(), direction));
+}
+
 bool SessionOrchestrator::sendMacMouse(uint16_t x, uint16_t y, uint8_t button, bool down) {
     std::lock_guard lock(m_compMu);
     if (!m_rtc)

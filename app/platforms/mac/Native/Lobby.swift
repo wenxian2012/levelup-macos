@@ -225,7 +225,7 @@ struct Lobby: View {
           model.openAccount()
         } label: {
           HStack(spacing: 7) {
-            Avatar(name: model.account, size: size)
+            Avatar(url: model.avatarURL, size: size)
             if !expanded {
               Text(model.account).font(.headline).lineLimit(1).frame(
                 width: console ? 90 : 70, alignment: .leading)

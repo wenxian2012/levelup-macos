@@ -394,7 +394,7 @@ bool parseUserInfoEnvelope(const nlohmann::json& data, UserInfo& out, std::strin
     out.userId = anyJsonToInt64(ui, "userId", 0);
     out.nickName = ui.value("nickName", "");
     out.mobile = ui.value("mobile", "");
-    out.headImg = ui.value("headImg", "");
+    out.headImg = ui.contains("headImg") && ui["headImg"].is_string() ? ui["headImg"].get<std::string>() : "";
 
     out.hasPowerInfo = anyJsonToInt(pi, "hpPower", -1) >= 0 && anyJsonToInt(pi, "mpPower", -1) >= 0;
     out.vipExpireTime = pi.value("vipExpireTime", "");

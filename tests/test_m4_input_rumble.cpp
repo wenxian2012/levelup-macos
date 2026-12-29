@@ -185,6 +185,13 @@ int main() {
         assert(scr[11] == 0x0A && scr[12] == 0x0A);
         assert(scr[16] == 0x00 && scr[17] == 0x78); // +120 BE
 
+        const auto limits = buildMouseMoveRelative(8, 0, -32768, 32767);
+        assert(limits[16] == 0x80 && limits[17] == 0 && limits[18] == 0x7F && limits[19] == 0xFF);
+        const auto up = buildMouseButton(9, 0, kMouseRight, false);
+        assert(up.size() == 29 && up[12] == kMouseButtonUp && up[16] == kMouseRight);
+        const auto backwards = buildMouseScroll(10, 0, -1);
+        assert(backwards[16] == 0xFF && backwards[17] == 0x88); // -120 BE
+
         // Keyboard(0x41='A', down=true, mod=1) -> type 518, inner 26
         const auto kb = buildKeyboardPacket(8, 1700000000004ULL, 0x41, true, 1);
         assert(kb.size() == 34);

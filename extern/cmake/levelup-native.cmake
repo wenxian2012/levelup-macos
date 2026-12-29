@@ -36,7 +36,7 @@ target_sources(LevelUpCore PRIVATE ${mac}/Bridge/LevelUp.mm)
 file(GLOB swift_files CONFIGURE_DEPENDS "${mac}/Native/*.swift")
 add_executable(LevelUp MACOSX_BUNDLE ${swift_files})
 # macOS releases are versioned independently of the upstream Switch client.
-set(LEVELUP_MACOS_VERSION "1.0.0")
+set(LEVELUP_MACOS_VERSION "1.1.0")
 set_target_properties(LevelUp PROPERTIES Swift_LANGUAGE_VERSION 5
     MACOSX_BUNDLE_INFO_PLIST "${mac}/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_NAME "LevelUp"

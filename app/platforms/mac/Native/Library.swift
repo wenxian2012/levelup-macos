@@ -31,7 +31,7 @@ enum LobbyFocus: Equatable {
 }
 
 enum Panel: String, Identifiable {
-  case detail, settings, login, profile, search, recovery
+  case detail, settings, login, profile, search, recovery, controls, gamepad
   var id: String { rawValue }
 }
 
@@ -146,7 +146,8 @@ enum Session: Equatable {
   var lobbyActive = false
   var previewSource: PreviewSource? {
     guard lobbyActive, !showingGrid, panel == nil, visiblePanel == nil,
-          session == .idle, message.isEmpty, let game = homeGame else { return nil }
+      session == .idle, message.isEmpty, let game = homeGame
+    else { return nil }
     return PreviewSource(id: game.id, link: game.videoUrl)
   }
   private(set) var homeRow = HomeRow.latest
@@ -232,6 +233,21 @@ enum Session: Equatable {
     choose(row, id: list[min(list.count - 1, max(0, index + step))].id)
   }
   var account = ""
+  var avatarURL: URL?
+  private var avatarRequest = 0
+
+  func refreshAvatar() {
+    avatarRequest += 1
+    let request = avatarRequest
+    avatarURL = nil
+    guard core.signedIn else { return }
+    core.loadProfile { [weak self] data in
+      guard let self, request == avatarRequest, core.signedIn, let data,
+        let profile = try? JSONDecoder().decode(PlayerProfile.self, from: data)
+      else { return }
+      avatarURL = Avatar.remoteURL(profile.headImg)
+    }
+  }
   var recentGames = [Game]()
   // The sheet owns its instance through the last frame of dismissal.
   @MainActor @Observable final class Player {
@@ -247,7 +263,11 @@ enum Session: Equatable {
   var syncBusy = false
   private var syncAgain = false
   var message = ""
-  var session = Session.idle
+  var session = Session.idle {
+    didSet {
+      if oldValue.game?.id != session.game?.id { input = inputConfig.effective(session.game?.id) }
+    }
+  }
   var visiblePanel: Panel?
   var panel: Panel? {
     didSet {
@@ -269,11 +289,24 @@ enum Session: Equatable {
   var closeGame: () -> Void = {}
   var previewMessage = ""
   var status = ""
-  var hud = ""
+  var hud: StreamMetrics?
+  var showsHUD: Bool { settings["stats"] == 1 }
+  func setHUD(_ visible: Bool) {
+    if visible != showsHUD { change("stats", visible ? 1 : 0) }
+  }
   var paused = false
   var confirming = false
   var endFocused = false
+  var controls = InputEditor()
   var pauseIndex = 0
+  var pauseChoice: GameAction { GameAction.allCases[pauseIndex] }
+  var gamePadHints = false
+  var wantsCapture = false
+  var recoverPointer = false
+  var inputHint = ""
+  let inputDefaults: UserDefaults
+  var inputConfig: InputConfiguration
+  var input: InputPreferences
   // SDL reports physical positions. Match the labels printed on the controller.
   func glyph(_ key: Pad) -> String {
     let name = padName.lowercased()
@@ -303,14 +336,18 @@ enum Session: Equatable {
     return Self.qualities[Self.qualities.indices.contains(index) ? index : 2]
   }
   static let layouts = ["Nintendo", "游戏内 Xbox", "全局 Xbox"]
-  static let keys = [
-    "quality", "volume", "stats", "vq", "layout", "invert", "rumble", "strength", "haptics", "test",
-    "appearance", "done",
-  ]
   static let keyboard =
     Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map(String.init) + ["空格", "删除", "清空", "完成"]
   init(core: LUCore) {
     self.core = core
+    #if OFFLINE_TESTS
+      inputDefaults = UserDefaults(suiteName: "LevelUpTests." + UUID().uuidString)!
+    #else
+      inputDefaults = .standard
+    #endif
+    let config = InputConfiguration.load(inputDefaults)
+    inputConfig = config
+    input = config.effective(nil)
     settings = core.settings.mapValues { $0.intValue }
     settings["appearance"] = UserDefaults.standard.integer(forKey: "appearance")
     applyAppearance()
@@ -326,6 +363,10 @@ enum Session: Equatable {
   }
   func reload() {
     account = core.account
+    if !core.signedIn {
+      avatarURL = nil
+      avatarRequest += 1
+    }
     favorites = Set(core.favorites)
     var recentIDs = Set<String>()
     recent = core.signedIn ? core.recent.filter { recentIDs.insert($0).inserted } : []
@@ -411,6 +452,15 @@ enum Session: Equatable {
     qr = nil
   }
   func cancelPanel() {
+    if panel == .controls {
+      navigateControls(.cancel)
+      return
+    }
+    if panel == .gamepad {
+      panel = .settings
+      focus = SettingRow.gamepad.rawValue
+      return
+    }
     guard !retrying else { return }
     if panel == .search { query = "" }
     dismiss()
@@ -442,7 +492,11 @@ enum Session: Equatable {
       guard let self, let current, panel == .profile, player === current else { return }
       current.profileBusy = false
       current.profile = data.flatMap { try? JSONDecoder().decode(PlayerProfile.self, from: $0) }
-      if let name = current.profile?.name, !name.isEmpty { account = name }
+      if let profile = current.profile {
+        avatarRequest += 1
+        avatarURL = Avatar.remoteURL(profile.headImg)
+        if !profile.name.isEmpty { account = profile.name }
+      }
     }
     for game in current.historyGames {
       core.playHistory(game.id) { [weak self, weak current] data in
@@ -483,6 +537,7 @@ enum Session: Equatable {
         self.dismiss()
         self.player = Player()
         self.reload()
+        self.refreshAvatar()
         self.session = self.core.pending.isEmpty ? .idle : .pending(self.core.pending)
         self.refresh()
         if let target { self.launch(target) }
@@ -518,7 +573,7 @@ enum Session: Equatable {
       dismiss()
       session = .connecting(game)
       status = "正在连接…"
-      hud = ""
+      hud = nil
       paused = false
       confirming = false
       message = ""
@@ -560,6 +615,10 @@ enum Session: Equatable {
     }
   }
   func navigate(_ key: Pad) {
+    if panel == .controls {
+      navigateControls(key)
+      return
+    }
     if preview.expanded && panel == nil {
       switch key {
       case .confirm: preview.toggle()
@@ -577,29 +636,25 @@ enum Session: Equatable {
     let arrow = horizontal || key == .up || key == .down
     if arrow { core.pulse() }
     switch panel {
-    case .settings:
+    case .controls: break
+    case .settings, .gamepad:
+      let rows = panel == .gamepad ? SettingRow.padRows : SettingRow.mainRows
       if key == .up || key == .down {
-        focus = (focus + direction + Self.keys.count) % Self.keys.count
-      }
-      if horizontal || key == .confirm {
-        let k = Self.keys[focus]
-        switch k {
-        case "done": if key == .confirm { dismiss() }
-        case "test": if key == .confirm { previewMessage = core.preview() }
-        case "volume", "strength": change(k, min(100, max(0, (settings[k] ?? 0) + direction * 5)))
-        default:
-          let count = k == "quality" ? 4 : (k == "layout" || k == "appearance" ? 3 : 2)
-          change(k, ((settings[k] ?? 0) + count + direction) % count)
-        }
+        let current = rows.firstIndex { $0.rawValue == focus } ?? 0
+        focus = rows[(current + direction + rows.count) % rows.count].rawValue
+      } else if horizontal || key == .confirm, let row = SettingRow(rawValue: focus),
+        rows.contains(row)
+      {
+        adjustSetting(row, direction: direction, confirm: key == .confirm)
       }
     case .detail:
       guard let game = detail else { return }
       // The close button sits above the two actions, with launch on the right.
       switch key {
-      case .left: focus = 1
-      case .right: focus = 0
+      case .left: focus = focus >= 2 ? 3 : 1
+      case .right: focus = focus >= 2 ? 2 : 0
       case .up: focus = 2
-      case .down: if focus == 2 { focus = 0 }
+      case .down: if focus >= 2 { focus = 0 }
       default: break
       }
       if key == .x { favorite(game) }
@@ -609,6 +664,8 @@ enum Session: Equatable {
           if action.enabled { launch(game) }
         } else if focus == 1 {
           favorite(game)
+        } else if focus == 3 {
+          openControls(game.id)
         } else {
           dismiss()
         }

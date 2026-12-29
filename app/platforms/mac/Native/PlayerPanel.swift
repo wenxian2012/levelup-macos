@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlayerProfile: Decodable {
   let name, expiry: String
+  let headImg: String?
   let hasPower, idle: Bool
   let hp, mp, hpMinutes, mpMinutes: Int
 }
@@ -26,7 +27,7 @@ struct PlayerPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(spacing: 12) {
-        Avatar(name: model.account, size: 54)
+        Avatar(url: model.avatarURL, size: 54)
         VStack(alignment: .leading, spacing: 4) {
           Text(model.account).font(.title.bold()).lineLimit(1).accessibilityAddTraits(.isHeader)
           if let p = player.profile, !p.expiry.isEmpty {

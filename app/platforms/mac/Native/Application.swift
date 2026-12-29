@@ -3,6 +3,13 @@ import SwiftUI
 
 @main @MainActor
 final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  static var versionLabel: String {
+    let version =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    let beta = build.split(separator: "b")
+    return "v" + version + (beta.count == 2 ? " Beta " + beta[1] : "")
+  }
   static func main() {
     let app = NSApplication.shared
     let delegate = Application()
@@ -23,7 +30,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var modeItem: NSMenuItem?
   var changingSpace = false
   var restoreWindow = false
-  var lastFlags: NSEvent.ModifierFlags = []
+  lazy var desktop = DesktopInput(model.core)
+  var transitioning = false
+  var inputMenu: NSMenu!
+  var hudItem: NSMenuItem!
+  var hintTask: Task<Void, Never>?
+  var lastPadActive = false
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     #if OFFLINE_TESTS
@@ -51,8 +63,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     lobby.titlebarAppearsTransparent = true
     lobby.titlebarSeparatorStyle = .none
     lobby.backgroundColor = .windowBackgroundColor
-    let host = NSHostingView(rootView: Lobby(model: model))
+    let host = NSHostingView(rootView: Lobby(model: model).frame(minWidth: 860, minHeight: 600))
     host.safeAreaRegions = []
+    // Keep SwiftUI layout passes from replacing the lobby minimum size.
+    host.sizingOptions = [.minSize]
     lobby.contentView = host
     lobby.minSize = NSSize(width: 860, height: 600)
     lobby.setFrameAutosaveName("LevelUpNative")
@@ -71,6 +85,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       runOfflineTests(self)
     #else
       model.refresh()
+      model.refreshAvatar()
     #endif
   }
   func window(_ title: String, _ width: Int, _ height: Int) -> NSWindow {
@@ -127,6 +142,22 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       withTitle: "切换全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f"
     )
     .keyEquivalentModifierMask = [.command, .control]
+    inputMenu = section("游戏")
+    inputMenu.autoenablesItems = false
+    for (name, command, key) in [
+      ("捕获鼠标", #selector(toggleCapture), "m"), ("游戏菜单", #selector(toggleGameMenu), "p"),
+      ("向游戏发送 Esc", #selector(sendEscape), ""),
+    ] {
+      let item = inputMenu.addItem(
+        withTitle: name, action: command, keyEquivalent: key.uppercased())
+      item.target = self
+      item.keyEquivalentModifierMask = [.command, .shift]
+      item.isEnabled = false
+    }
+    hudItem = inputMenu.addItem(
+      withTitle: "显示性能 HUD", action: #selector(toggleHUD), keyEquivalent: "")
+    hudItem.target = self
+    hudItem.isEnabled = false
     let windows = section("窗口")
     windows.addItem(
       withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -139,7 +170,73 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     NSApp.windowsMenu = windows
     NSApp.mainMenu = menu
   }
+  func showInputHint(_ text: String) {
+    hintTask?.cancel()
+    model.inputHint = text
+    hintTask = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .seconds(3)) } catch { return }
+      self?.model.inputHint = ""
+    }
+  }
+  func relinquish() {
+    guard game != nil else { return }
+    desktop.reset()
+    hintTask?.cancel()
+    model.inputHint = ""
+    model.recoverPointer = model.wantsCapture
+    model.core.releaseControls()
+  }
+  func setCapture(_ enabled: Bool, recovering: Bool = false) {
+    guard let game, sending else { return }
+    model.recoverPointer = false
+    if !enabled {
+      desktop.reset()
+      model.wantsCapture = false
+      showInputHint("自由指针   ·   ⇧⌘M 捕获鼠标")
+    } else if desktop.capture(in: game, recovering: recovering) {
+      model.wantsCapture = true
+      showInputHint("已捕获鼠标   ·   ⇧⌘M 释放   ·   ⇧⌘P 游戏菜单")
+    } else {
+      model.wantsCapture = false
+      showInputHint("无法捕获鼠标，已恢复自由指针")
+    }
+  }
+  @objc func toggleCapture() {
+    guard gameActive, model.session.live, !model.confirming, !transitioning else { return }
+    if model.paused {
+      model.wantsCapture.toggle()
+      model.recoverPointer = false
+    } else {
+      setCapture(!desktop.captured)
+    }
+  }
+  @objc func toggleGameMenu() {
+    if gameActive && model.session.live && !model.confirming { cancel() }
+  }
+  @objc func toggleHUD() {
+    guard gameActive, model.session.live, !model.confirming, !transitioning,
+      model.panel != .controls
+    else { return }
+    menuChoice(.hud)
+  }
+  @objc func sendEscape() {
+    guard gameActive, model.session.live, !model.confirming, !transitioning else { return }
+    if model.paused { resumeGame() }
+    guard sending else { return }
+    desktop.sendEscape()
+  }
+  func resumeGame() {
+    model.paused = false
+    guard sending else { return }
+    // Resume the core before a menu action can send a key or the first click.
+    if model.core.poll(true) == -1 {
+      cancel()
+      return
+    }
+    if model.wantsCapture { setCapture(true) } else { model.recoverPointer = false }
+  }
   @objc func settings() {
+    relinquish()
     showLibrary()
     guard model.panel == nil else { return }
     model.previewMessage = ""
@@ -168,10 +265,23 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       lobby.toggleFullScreen(nil)
     }
   }
+  func windowWillEnterFullScreen(_ n: Notification) { beginTransition(n) }
+  func windowWillExitFullScreen(_ n: Notification) { beginTransition(n) }
+  private func beginTransition(_ n: Notification) {
+    if n.object as? NSWindow === game {
+      transitioning = true
+      relinquish()
+    }
+  }
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    if window === game { transitioning = false }
+  }
   func windowDidEnterFullScreen(_ notification: Notification) {
+    if notification.object as? NSWindow === game { transitioning = false }
     if notification.object as? NSWindow === lobby { changingSpace = false }
   }
   func windowDidExitFullScreen(_ notification: Notification) {
+    if notification.object as? NSWindow === game { transitioning = false }
     if notification.object as? NSWindow === lobby {
       changingSpace = false
       model.immersive = false
@@ -179,6 +289,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) {
     changingSpace = false
+    if window === game { transitioning = false }
     if window === lobby { model.immersive = false }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
@@ -194,8 +305,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     surface = screen
     game = window
     let overlay = Stream(
-      model: model, screen: screen, action: { [weak self] choice in self?.menuChoice(choice) })
-    window.contentView = NSHostingView(rootView: overlay)
+      model: model, screen: screen, action: { [weak self] choice in self?.menuChoice(choice) },
+      confirmEnd: { [weak self] in self?.confirmEnd() })
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.contentView = NSHostingView(rootView: overlay.frame(minWidth: 640, minHeight: 360))
     activity = ProcessInfo.processInfo.beginActivity(
       options: [.userInitiatedAllowingIdleSystemSleep],
       reason: "保持当前云游戏的音视频和网络连接")
@@ -208,7 +321,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func askToEnd() {
     guard game != nil, !model.session.ending else { return }
     showGame()
-    model.core.releaseControls()
+    relinquish()
     model.confirming = true
     model.endFocused = false
   }
@@ -218,29 +331,35 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       shouldQuit = false
       model.endFocused = false
     } else if model.paused {
-      model.paused = false
+      resumeGame()
     } else if model.session.live {
-      model.core.releaseControls()
+      relinquish()
       model.pauseIndex = 0
       model.paused = true
     } else {
       askToEnd()
     }
   }
-  func menuChoice(_ index: Int) {
-    if model.confirming {
-      if index == 0 { cancel() } else { end() }
-    } else {
-      switch index {
-      case 0: model.paused = false
-      case 1: game?.toggleFullScreen(nil)
-      case 2: settings()
-      default: askToEnd()
-      }
+  func menuChoice(_ choice: GameAction) {
+    switch choice {
+    case .resume: if model.confirming { cancel() } else { resumeGame() }
+    case .pointer: toggleCapture()
+    case .hud: model.setHUD(!model.showsHUD)
+    case .fullscreen: game?.toggleFullScreen(nil)
+    case .settings: settings()
+    case .stop: if !model.confirming { askToEnd() }
     }
+  }
+  func confirmEnd() {
+    if model.confirming { end() }
   }
   func end(error: String = "") {
     guard let current = model.session.game, !model.session.ending else { return }
+    relinquish()
+    model.wantsCapture = false
+    model.recoverPointer = false
+    model.gamePadHints = false
+    transitioning = false
     model.session = .ending(current)
     model.confirming = false
     model.paused = false
@@ -269,6 +388,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if model?.panel == .controls && model.controls.dirty {
+      showLibrary()
+      model.controls.recording = nil
+      model.requestControls(.close)
+      return .terminateCancel
+    }
     guard game != nil else { return .terminateNow }
     shouldQuit = true
     askToEnd()
@@ -279,7 +404,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     clock?.invalidate()
     if let events { NSEvent.removeMonitor(events) }
     model?.core.cancelLogin()
-    model?.core.releaseControls()
+    relinquish()
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if sender === game {
@@ -291,8 +416,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func windowDidResignKey(_ note: Notification) {
     if note.object as? NSWindow === lobby { model.lobbyActive = false }
     if note.object as? NSWindow === game {
-      model.core.releaseControls()
-      lastFlags = []
+      relinquish()
     }
   }
   func windowDidBecomeKey(_ note: Notification) {
@@ -302,10 +426,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if note.object as? NSWindow === lobby { updateLobbyActivity() }
   }
   func applicationDidBecomeActive(_ notification: Notification) { updateLobbyActivity() }
-  func applicationDidResignActive(_ notification: Notification) { model?.lobbyActive = false }
+  func applicationWillResignActive(_ notification: Notification) { relinquish() }
+  func applicationDidResignActive(_ notification: Notification) {
+    model?.lobbyActive = false
+    relinquish()
+  }
+  func windowWillMiniaturize(_ n: Notification) {
+    if n.object as? NSWindow === game { relinquish() }
+  }
   private func updateLobbyActivity() {
     guard let lobby, let model else { return }
-    model.lobbyActive = NSApp.isActive && lobby.isKeyWindow && !lobby.isMiniaturized
+    model.lobbyActive =
+      NSApp.isActive && lobby.isKeyWindow && !lobby.isMiniaturized
       && lobby.occlusionState.contains(.visible)
   }
   func windowDidMiniaturize(_ note: Notification) {
@@ -314,8 +446,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func windowDidDeminiaturize(_ note: Notification) {
     if note.object as? NSWindow === game { model.core.suspend(false) }
   }
-  var gameActive: Bool { game?.isKeyWindow == true && NSApp.isActive }
-  var sending: Bool { gameActive && model.session.live && !model.paused && !model.confirming }
+  var gameActive: Bool {
+    game?.isKeyWindow == true && game?.isMiniaturized == false && NSApp.isActive
+  }
+  var sending: Bool {
+    gameActive && !transitioning && model.session.live && !model.paused && !model.confirming
+      && model.panel != .controls
+  }
   func tick() {
     let time = ProcessInfo.processInfo.systemUptime
     if time - lastStatus >= 0.25 {
@@ -338,16 +475,37 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
           return
         }
         if let text = stats["stage"] { model.status = text }
-        if let text = stats["hud"] {
-          if !model.session.live { model.session = .playing(g) }
-          model.hud = text
+        if stats["playing"] == "1" {
+          if !model.session.live {
+            model.session = .playing(g)
+            if gameActive && !model.confirming && !model.gamePadHints {
+              showInputHint("⇧⌘M 捕获鼠标   ·   ⇧⌘P 游戏菜单")
+            }
+          }
+          let metrics = StreamMetrics(stats)
+          if model.hud != metrics { model.hud = metrics }
         }
       }
     }
     if let surface, model.session.live, game?.occlusionState.contains(.visible) == true {
       model.core.render(surface)
     }
+    if desktop.captured && !sending { relinquish() }
+    let enabled =
+      gameActive && model.session.live && !model.confirming && !transitioning
+      && model.panel != .controls
+    if inputMenu.item(at: 0)?.isEnabled != enabled {
+      for item in inputMenu.items { item.isEnabled = enabled }
+    }
+    let hudState: NSControl.StateValue = model.showsHUD ? .on : .off
+    if hudItem.state != hudState { hudItem.state = hudState }
+    let captureTitle = (model.paused ? model.wantsCapture : desktop.captured) ? "释放鼠标" : "捕获鼠标"
+    if inputMenu.item(at: 0)?.title != captureTitle { inputMenu.item(at: 0)?.title = captureTitle }
     let bits = model.core.poll(sending)
+    let padActive = model.core.padActive
+    if gameActive && padActive && !lastPadActive { model.gamePadHints = true }
+    if !model.connected && model.gamePadHints { model.gamePadHints = false }
+    lastPadActive = padActive
     if bits == -1 {
       cancel()
       repeatState.held = 48
@@ -355,7 +513,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     guard let key = repeatState.read(bits, at: time), NSApp.isActive else { return }
     if gameActive {
+      if model.panel == .controls && !model.confirming { return }
       if model.paused || model.confirming {
+        model.gamePadHints = true
         gameMenuInput(key)
       } else if !model.session.live && key == .cancel {
         askToEnd()
@@ -373,9 +533,22 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if model.confirming {
         model.endFocused.toggle()
       } else {
-        model.pauseIndex = (model.pauseIndex + ((key == .up || key == .left) ? 3 : 1)) % 4
+        if (key == .left || key == .right) && model.pauseChoice == .hud {
+          model.setHUD(key == .right)
+        } else if (key == .left || key == .right) && model.pauseChoice == .pointer {
+          toggleCapture()
+        } else {
+          let count = GameAction.allCases.count
+          model.pauseIndex =
+            (model.pauseIndex + ((key == .up || key == .left) ? count - 1 : 1)) % count
+        }
       }
-    case .confirm: menuChoice(model.confirming ? (model.endFocused ? 1 : 0) : model.pauseIndex)
+    case .confirm:
+      if model.confirming {
+        if model.endFocused { confirmEnd() } else { cancel() }
+      } else if model.paused {
+        menuChoice(model.pauseChoice)
+      }
     default: break
     }
   }

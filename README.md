@@ -1,4 +1,4 @@
-# LevelUp for macOS 1.0.0
+# LevelUp for macOS 1.1.0
 
 **Apple Silicon · macOS 26 或更高版本**　[下载 DMG 和校验文件](https://github.com/wenxian2012/levelup-macos/releases/latest) · [安装、按键与构建说明](docs/macos-arm64.md)
 
@@ -8,9 +8,16 @@
 - 默认使用桌面模式。连接手柄后可按 ⌘G 切换主机模式。游戏在独立窗口中运行，支持手柄震动和强度调节。
 - 支持 720p 和 1080p。一次只能运行一款游戏，切到后台仍可能计时，请在游戏窗口确认结束。
 
-## 安装 1.0.0
+## 1.1.0 新功能
 
-1. 从 [1.0.0 发布页](https://github.com/wenxian2012/levelup-macos/releases/tag/macos-v1.0.0) 下载 `LevelUp-1.0.0-macOS-arm64.dmg` 和对应的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c LevelUp-1.0.0-macOS-arm64.dmg.sha256`。
+- **连续转向**　进入游戏后按 ⇧⌘M 捕获或释放鼠标。FPS 游戏需在游戏内选择鼠标作为瞄准设备。⇧⌘P 随时打开本地游戏菜单。
+- **双向改键**　在游戏详情点“控制设置”，可为该游戏单独绑定键鼠。例如点鼠标左键旁的 ＋ 并按 J，保存后 J 和鼠标左键都能触发左键。共用配置在“设置 → 控制 → 键盘与鼠标”中调整。
+- **性能 HUD**　在设置或游戏菜单中切换显示分辨率、帧率、网络延迟和丢包数。高延迟自动标红。
+- **账号头像**　大厅和个人中心显示账号头像，图片缺失或加载失败时使用随系统外观变化的通用人像。
+
+## 安装 1.1.0
+
+1. 从 [1.1.0 发布页](https://github.com/wenxian2012/levelup-macos/releases/tag/macos-v1.1.0) 下载 `LevelUp-1.1.0-macOS-arm64.dmg` 和对应的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c LevelUp-1.1.0-macOS-arm64.dmg.sha256`。
 2. 确认结果为 `OK`，退出旧版，打开镜像并将 LevelUp 拖入“应用程序”。
 3. 本版采用临时签名，未经过 Apple 公证，macOS 可能阻止首次打开。请先核实下载来源及校验值，参阅 [Apple 的应用安全说明](https://support.apple.com/zh-cn/102445)。
 

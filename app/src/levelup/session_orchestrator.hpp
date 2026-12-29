@@ -135,6 +135,9 @@ class SessionOrchestrator {
     bool sendMacGamepad(const input::GamepadState& state);
     void pollMacRumble(SDL_Gamepad* pad, bool active) { m_rumble.pollMacRumble(pad, active); }
     bool sendMacMouse(uint16_t x, uint16_t y, uint8_t button, bool down);
+    bool sendMacDelta(int16_t dx, int16_t dy);
+    bool sendMacButton(uint8_t button, bool down);
+    bool sendMacWheel(int direction);
 #endif
     /// 当前 startGame 返回的 tid（`v1/app/game/consumeData` 查询本次消耗需要）。
     std::string sessionTid() const;

@@ -1,5 +1,12 @@
 #import "VideoSurface.h"
 
+static CGRect aspectFit(CGSize area, double width, double height)
+{
+    const double scale = MIN(area.width / width, area.height / height);
+    return CGRectMake((area.width - width * scale) / 2, (area.height - height * scale) / 2,
+                      width * scale, height * scale);
+}
+
 @implementation LUVideoSurface
 {
     id<MTLCommandQueue> _queue;
@@ -53,6 +60,14 @@ fragment float4 sampleFrame(Vertex v [[stage_in]], texture2d<float> tex [[textur
     if (_last)
         CVPixelBufferRelease(_last);
 }
+- (CGRect)videoRect
+{
+    if (!_last)
+        return CGRectZero;
+    CGRect b = self.bounds;
+    return CGRectOffset(aspectFit(b.size, CVPixelBufferGetWidth(_last), CVPixelBufferGetHeight(_last)),
+                        b.origin.x, b.origin.y);
+}
 - (id<MTLCommandBuffer>)render:(CVPixelBufferRef)image to:(id<MTLTexture>)target drawable:(id<CAMetalDrawable>)drawable
 {
     if (!_pipeline || !_cache || !target || !image)
@@ -75,9 +90,8 @@ fragment float4 sampleFrame(Vertex v [[stage_in]], texture2d<float> tex [[textur
         CFRelease(source);
         return nil;
     }
-    double scale = MIN(double(target.width) / w, double(target.height) / h);
-    [encoder setViewport:MTLViewport { (target.width - w * scale) / 2, (target.height - h * scale) / 2, w * scale,
-                             h * scale, 0, 1 }];
+    CGRect rect = aspectFit(CGSizeMake(target.width, target.height), w, h);
+    [encoder setViewport:MTLViewport { rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, 0, 1 }];
     [encoder setRenderPipelineState:_pipeline];
     [encoder setFragmentTexture:CVMetalTextureGetTexture(source) atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];

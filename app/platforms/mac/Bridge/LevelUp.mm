@@ -44,7 +44,8 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
     SDL_Gamepad* _pad;
     GamepadState _last;
     uint64_t _scan, _sent;
-    std::set<int> _keys, _buttons;
+    std::set<int> _keys, _buttons, _relativeButtons;
+    bool _padActive;
     uint16_t _x, _y;
     double _sampleTime, _fps;
     uint64_t _frames;
@@ -143,7 +144,7 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
     if (!_store.saveConfig(next))
         return NO;
     _cfg = next;
-    if (_busy && !_closing)
+    if (_busy && !_closing && ![key isEqual:@"stats"])
     {
         _session.setAudioVolumePercent(next.audioVolume);
         _session.setRumbleEnabled(next.rumbleEnabled);
@@ -226,7 +227,7 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
             if (client.getUserInfo(info, nullptr, nullptr, 8) && info.userId > 0 && info.userId == config.cred.userId)
             {
                 auto minutes = api::convertPowerToPeriodMinutes(info, videoProfileBillingTier(config.videoProfile));
-                result       = encode({ { "name", info.nickName }, { "expiry", info.vipExpireTime },
+                result       = encode({ { "name", info.nickName }, { "expiry", info.vipExpireTime }, { "headImg", info.headImg },
                           { "hasPower", info.hasPowerInfo }, { "idle", info.idleTime }, { "hp", info.hpPower },
                           { "mp", info.mpPower }, { "hpMinutes", minutes.hp }, { "mpMinutes", minutes.mp } });
             }
@@ -235,7 +236,10 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
         {
             // An incomplete or malformed response must not look like a zero balance.
         }
-        mainAsync(^{ reply(self->_cfg.cred.userId == config.cred.userId ? result : nil); });
+        mainAsync(^{
+            const auto& active = self->_cfg.cred;
+            reply(active.userId == config.cred.userId && active.sessionKey == config.cred.sessionKey ? result : nil);
+        });
     });
 }
 - (void)playHistory:(NSString*)game reply:(LUDataReply)reply
@@ -433,7 +437,7 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
     _busy       = true;
     _game       = game;
     _frames     = 0;
-    _fps        = 0;
+    _fps        = -1;
     _sampleTime = CACurrentMediaTime();
     SessionLaunchConfig launch;
     launch.deviceId                       = _cfg.deviceId;
@@ -495,8 +499,12 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
         _game = nil;
     }
     return @{
-        @"hud" : [NSString stringWithFormat:@"%d × %d   ·   %.0f FPS   ·   %lld ms   ·   丢包 %llu", snap.video.width,
-            snap.video.height, _fps, snap.rtc.rttMs, snap.rtc.rtpPacketsLost]
+        @"playing" : @"1",
+        @"width" : @(snap.video.width).stringValue,
+        @"height" : @(snap.video.height).stringValue,
+        @"fps" : [NSString stringWithFormat:@"%.0f", _fps],
+        @"rttMs" : @(snap.rtc.rttMs).stringValue,
+        @"lost" : @(snap.rtc.rtpPacketsLost).stringValue
     };
 }
 - (void)finish:(LUReply)reply
@@ -553,11 +561,13 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
 {
     if (!_input || _closing || !vk)
         return;
+    // A false result may mean queued data. Never replay a press or movement.
+    // Keep uncertain releases for the next focus/mode cleanup.
+    const bool sent = _session.sendKeyboardKey(vk, pressed, mod);
     if (pressed)
         _keys.insert(vk);
-    else
+    else if (sent)
         _keys.erase(vk);
-    _session.sendKeyboardKey(vk, pressed, mod);
 }
 - (void)pointer:(double)x y:(double)y button:(int)button down:(BOOL)pressed
 {
@@ -565,16 +575,38 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
         return;
     _x = std::clamp(x, 0., 1.) * 65535;
     _y = std::clamp(y, 0., 1.) * 65535;
+    const bool sent = _session.sendMacMouse(_x, _y, button, pressed);
     if (button)
     {
         if (pressed)
             _buttons.insert(button);
-        else
+        else if (sent)
             _buttons.erase(button);
     }
-    _session.sendMacMouse(_x, _y, button, pressed);
 }
-- (void)releaseControls
+- (void)moveByX:(int16_t)dx y:(int16_t)dy
+{
+    if (_input && !_closing)
+        _session.sendMacDelta(dx, dy);
+}
+- (void)relativeButton:(int)button down:(BOOL)pressed
+{
+    if (!_input || _closing || button < kMouseLeft || button > kMouseRight)
+        return;
+    const bool sent = _session.sendMacButton(button, pressed);
+    if (pressed)
+        _relativeButtons.insert(button);
+    else if (sent)
+        _relativeButtons.erase(button);
+}
+- (void)scrollSteps:(int)steps
+{
+    if (!_input || _closing)
+        return;
+    for (int i = 0; i < std::abs(std::clamp(steps, -12, 12)); ++i)
+        _session.sendMacWheel(steps);
+}
+- (void)releaseDesktopInput
 {
     if (!_busy || _closing)
         return;
@@ -582,8 +614,17 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
         _session.sendKeyboardKey(code, false);
     for (int button : _buttons)
         _session.sendMacMouse(_x, _y, button, false);
+    for (int button : _relativeButtons)
+        _session.sendMacButton(button, false);
+    _relativeButtons.clear();
     _keys.clear();
     _buttons.clear();
+}
+- (void)releaseControls
+{
+    if (!_busy || _closing)
+        return;
+    [self releaseDesktopInput];
     if (_input)
         _session.sendMacGamepad({});
     _last    = {};
@@ -596,6 +637,7 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
 {
     return _pad && SDL_GamepadConnected(_pad);
 }
+- (BOOL)padActive { return _padActive; }
 - (NSString*)controller
 {
     const char* name = _pad ? SDL_GetGamepadName(_pad) : nullptr;
@@ -614,7 +656,12 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
     if (_pad && !SDL_GamepadConnected(_pad))
     {
         if (_input)
-            [self releaseControls];
+        {
+            _session.sendMacGamepad({});
+            _session.pollMacRumble(_pad, false);
+        }
+        _last = {};
+        _neutral = false;
         SDL_CloseGamepad(_pad);
         _pad  = nullptr;
         _scan = 0;
@@ -630,6 +677,9 @@ void work(dispatch_block_t block) { dispatch_async(dispatch_get_global_queue(QOS
     }
     auto state = sampleGamepad(_pad, playing && _cfg.invertStickY,
         playing ? isGameXboxAbxy(_cfg.abxyLayoutMode) : isUiXboxAbxy(_cfg.abxyLayoutMode));
+    _padActive = state.buttons || state.leftTrigger > 30 || state.rightTrigger > 30 ||
+        std::abs(int(state.lx)) > 10000 || std::abs(int(state.ly)) > 10000 ||
+        std::abs(int(state.rx)) > 10000 || std::abs(int(state.ry)) > 10000;
     if (playing && _busy && !_closing)
     {
         if (!_input)

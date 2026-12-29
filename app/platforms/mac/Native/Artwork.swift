@@ -103,8 +103,10 @@ struct HomeImage: View {
             if !background {
               Text(game.name).font(.headline).foregroundStyle(.white).lineLimit(1)
                 .padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.88)],
-                                           startPoint: .top, endPoint: .bottom))
+                .background(
+                  LinearGradient(
+                    colors: [.clear, .black.opacity(0.88)],
+                    startPoint: .top, endPoint: .bottom))
             }
           }
       } else if let portrait = Covers.cached(files.portrait) {
@@ -130,8 +132,8 @@ struct HomeImage: View {
         }
         guard !Task.isCancelled else { return }
       }
-      let cover = game.landscape.isEmpty ? nil :
-        await Covers.load(path: files.title) { game.landscape }
+      let cover =
+        game.landscape.isEmpty ? nil : await Covers.load(path: files.title) { game.landscape }
       guard !Task.isCancelled else { return }
       loaded = (files.title, cover)
       guard background, !game.landscape.isEmpty else { return }
@@ -229,20 +231,44 @@ struct Poster: View {
 }
 
 struct Avatar: View {
-  let name: String
+  let url: URL?
   let size: CGFloat
-  var body: some View {
-    Circle().fill(
-      LinearGradient(colors: [.blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
-    )
-    .frame(width: size, height: size)
-    .overlay {
-      if name == "扫码登录" || name == "已登录" {
-        Image(systemName: "person.fill")
-      } else {
-        Text(String(name.prefix(1))).font(.system(size: size * 0.47, weight: .bold))
+  @Environment(\.colorScheme) private var scheme
+
+  static func remoteURL(_ link: String?) -> URL? {
+    guard let link, let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+      url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+      url.user == nil, url.password == nil
+    else { return nil }
+    return url
+  }
+
+  private var placeholder: some View {
+    let tint = scheme == .dark ? Color.cream : .accentColor
+    return Circle()
+      .fill(scheme == .dark ? Color(white: 0.18) : tint.opacity(0.12))
+      .overlay {
+        Image(systemName: "person.fill").font(.system(size: size * 0.48, weight: .medium))
+          .foregroundStyle(tint)
       }
-    }.foregroundStyle(.white).accessibilityHidden(true)
+      .overlay { Circle().strokeBorder(tint.opacity(0.25)) }
+  }
+
+  var body: some View {
+    Group {
+      if let url {
+        AsyncImage(url: url) { phase in
+          if case .success(let image) = phase {
+            image.resizable().scaledToFill()
+          } else {
+            placeholder
+          }
+        }.id(url)
+      } else {
+        placeholder
+      }
+    }
+    .frame(width: size, height: size).clipShape(Circle()).accessibilityHidden(true)
   }
 }
 
